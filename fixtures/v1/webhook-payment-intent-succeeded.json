@@ -1,0 +1,18 @@
+{
+  "id": "evt_fixturePaymentSucceeded",
+  "object": "event",
+  "api_version": "2026-07-29.dahlia",
+  "created": 1785686402,
+  "livemode": false,
+  "type": "payment_intent.succeeded",
+  "data": {
+    "object": {
+      "id": "pi_fixtureSucceeded",
+      "object": "payment_intent",
+      "amount": 2599,
+      "currency": "usd",
+      "status": "succeeded",
+      "client_secret": "redacted"
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "id": "re_fixtureSucceeded",
+  "object": "refund",
+  "amount": 1000,
+  "currency": "usd",
+  "created": 1785686401,
+  "payment_intent": "pi_fixtureSucceeded",
+  "status": "succeeded",
+  "failure_reason": null
+}

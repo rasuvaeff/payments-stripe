@@ -1,0 +1,16 @@
+{
+  "id": "pi_fixtureAction",
+  "object": "payment_intent",
+  "amount": 2599,
+  "currency": "usd",
+  "created": 1785686400,
+  "status": "requires_action",
+  "last_payment_error": null,
+  "next_action": {
+    "type": "redirect_to_url",
+    "redirect_to_url": {
+      "url": "https://hooks.stripe.test/redirect/fixture",
+      "return_url": "https://merchant.test/return"
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "id": "evt_fixtureRefundFailed",
+  "object": "event",
+  "api_version": "2026-07-29.dahlia",
+  "created": 1785686403,
+  "livemode": false,
+  "type": "refund.failed",
+  "data": {
+    "object": {
+      "id": "re_fixtureFailed",
+      "object": "refund",
+      "amount": 1000,
+      "currency": "usd",
+      "payment_intent": "pi_fixtureSucceeded",
+      "status": "failed",
+      "failure_reason": "lost_or_stolen_card"
+    }
+  }
+}

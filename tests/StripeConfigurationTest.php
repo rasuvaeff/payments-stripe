@@ -1,0 +1,111 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Rasuvaeff\PaymentsStripe\Tests;
+
+use Rasuvaeff\PaymentsStripe\StripeCredentials;
+use Rasuvaeff\PaymentsStripe\StripeGatewayConfig;
+use Rasuvaeff\PaymentsStripe\StripeWebhookSecret;
+use Testo\Assert;
+use Testo\Codecov\Covers;
+use Testo\Data\DataProvider;
+use Testo\Expect;
+use Testo\Test;
+
+#[Test]
+#[Covers(StripeCredentials::class)]
+#[Covers(StripeGatewayConfig::class)]
+#[Covers(StripeWebhookSecret::class)]
+final class StripeConfigurationTest
+{
+    public function buildsAuthenticationWithoutExposingSecret(): void
+    {
+        $credentials = new StripeCredentials(secretKey: 'sk_test_fixture');
+        $headers = $credentials->authentication(
+            apiVersion: '2026-07-29.dahlia',
+            idempotencyKey: 'idem_1',
+        )->headers();
+
+        Assert::same($headers, [
+            'Authorization' => 'Bearer sk_test_fixture',
+            'Stripe-Version' => '2026-07-29.dahlia',
+            'Idempotency-Key' => 'idem_1',
+        ]);
+        Assert::true($credentials->isTestMode());
+        Assert::false((new StripeCredentials(secretKey: 'sk_live_fixture'))->isTestMode());
+    }
+
+    public function exposesPinnedApiDefaults(): void
+    {
+        $config = new StripeGatewayConfig();
+
+        Assert::same($config->apiBaseUri, 'https://api.stripe.com');
+        Assert::same($config->apiVersion, '2026-07-29.dahlia');
+    }
+
+    public function signsCanonicalPayload(): void
+    {
+        $secret = new StripeWebhookSecret(value: 'whsec_fixture');
+
+        Assert::same(
+            $secret->sign(payload: '123.body'),
+            hash_hmac('sha256', '123.body', 'whsec_fixture'),
+        );
+    }
+
+    public function acceptsDocumentedMaximumSecretLengths(): void
+    {
+        $credentials = new StripeCredentials(secretKey: str_repeat('x', 512));
+        $webhook = new StripeWebhookSecret(value: 'whsec_' . str_repeat('x', 506));
+
+        Assert::false($credentials->isTestMode());
+        Assert::same(strlen($webhook->sign(payload: 'body')), 64);
+    }
+
+    public function rejectsInvalidWebhookSecretsAndApiVersions(): void
+    {
+        foreach (['', 'secret', "whsec_bad\n", 'whsec_' . str_repeat('x', 507)] as $secret) {
+            try {
+                new StripeWebhookSecret(value: $secret);
+                Assert::fail('Expected invalid Stripe webhook secret');
+            } catch (\InvalidArgumentException) {
+            }
+        }
+
+        Expect::exception(\InvalidArgumentException::class);
+        new StripeGatewayConfig(apiVersion: '2026-07-29');
+    }
+
+    #[DataProvider('invalidCredentialProvider')]
+    public function rejectsInvalidCredentials(string $secret): void
+    {
+        Expect::exception(\InvalidArgumentException::class);
+        new StripeCredentials(secretKey: $secret);
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function invalidCredentialProvider(): iterable
+    {
+        yield 'empty' => [''];
+        yield 'space' => ['sk_test bad'];
+        yield 'control' => ["sk_test_bad\n"];
+        yield 'oversized' => [str_repeat('x', 513)];
+    }
+
+    #[DataProvider('invalidConfigProvider')]
+    public function rejectsInvalidConfig(string $uri): void
+    {
+        Expect::exception(\InvalidArgumentException::class);
+        new StripeGatewayConfig(apiBaseUri: $uri);
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function invalidConfigProvider(): iterable
+    {
+        yield 'http' => ['http://api.stripe.com'];
+        yield 'trailing slash' => ['https://api.stripe.com/'];
+        yield 'query' => ['https://api.stripe.com?x=1'];
+        yield 'fragment' => ['https://api.stripe.com#x'];
+    }
+}

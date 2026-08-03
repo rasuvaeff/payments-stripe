@@ -1,0 +1,61 @@
+# payments-stripe
+
+## Install
+
+`composer require rasuvaeff/payments-stripe`
+
+Requires PHP 8.3-8.5, `ext-filter`, `rasuvaeff/payments`,
+`rasuvaeff/payments-contracts`, PSR-17 factories, a payments
+`TransportInterface`, and a PSR-20 clock.
+
+## Rules
+
+- Money is non-negative integer minor units plus an uppercase ISO currency.
+- Stripe IDs are provider-specific: `pm_*`, `pi_*`, `re_*`, `cus_*`, `evt_*`.
+- Use `FormRequestBuilder`; Stripe endpoints consume form data.
+- API version defaults to `2026-07-29.dahlia`.
+- Keep operation IDs distinct from provider idempotency keys.
+- Validate the exact raw webhook bytes. Default timestamp tolerance is 300s.
+- Never persist raw webhook data or client secrets. Re-fetch Stripe state before
+  applying a webhook observation.
+
+## API
+
+`StripeCredentials(string $secretKey)` creates in-memory Bearer auth.
+`StripeGatewayConfig(string $apiBaseUri, string $apiVersion)` configures HTTPS
+endpoint and pinned API version.
+
+`StripeGateway` implements:
+
+- `PaymentGatewayInterface::createPayment/retrievePayment`
+- `CaptureGatewayInterface::capturePayment`
+- `CancelGatewayInterface::cancelPayment`
+- `RefundGatewayInterface::createRefund/retrieveRefund`
+
+Webhook components:
+
+- `StripeWebhookSecret`
+- `StripeWebhookValidator`
+- `StripeWebhookEventTypeExtractor`
+- `StripeWebhookEventRecognizer`
+- `StripeWebhookPayloadMapper`
+
+```php
+$gateway = new StripeGateway(
+    credentials: new StripeCredentials(secretKey: $_ENV['STRIPE_SECRET_KEY']),
+    transport: $transport,
+    requestBuilder: new FormRequestBuilder(
+        requestFactory: $requestFactory,
+        streamFactory: $streamFactory,
+    ),
+    responseDecoder: new JsonResponseDecoder(),
+    clock: $clock,
+);
+
+$attempt = $gateway->createPayment(request: new CreatePaymentRequest(
+    operationId: new OperationId(value: 'checkout-1'),
+    amount: new Money(minorUnits: 2599, currency: 'USD'),
+    paymentMethod: new PaymentMethodReference(id: 'pm_123', kind: 'payment_method'),
+    idempotencyKey: 'stripe-checkout-1-attempt-1',
+));
+```

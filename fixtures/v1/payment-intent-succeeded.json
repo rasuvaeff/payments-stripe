@@ -1,0 +1,10 @@
+{
+  "id": "pi_fixtureSucceeded",
+  "object": "payment_intent",
+  "amount": 2599,
+  "currency": "usd",
+  "created": 1785686400,
+  "status": "succeeded",
+  "last_payment_error": null,
+  "next_action": null
+}

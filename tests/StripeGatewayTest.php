@@ -1,0 +1,398 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Rasuvaeff\PaymentsStripe\Tests;
+
+use Nyholm\Psr7\Factory\Psr17Factory;
+use Nyholm\Psr7\Response;
+use Rasuvaeff\Payments\FormRequestBuilder;
+use Rasuvaeff\Payments\JsonResponseDecoder;
+use Rasuvaeff\PaymentsContracts\CaptureMethod;
+use Rasuvaeff\PaymentsContracts\CapturePaymentRequest;
+use Rasuvaeff\PaymentsContracts\ConfirmationMethod;
+use Rasuvaeff\PaymentsContracts\CreatePaymentRequest;
+use Rasuvaeff\PaymentsContracts\CreateRefundRequest;
+use Rasuvaeff\PaymentsContracts\CustomerReference;
+use Rasuvaeff\PaymentsContracts\Money;
+use Rasuvaeff\PaymentsContracts\OperationId;
+use Rasuvaeff\PaymentsContracts\PartialRefundCapability;
+use Rasuvaeff\PaymentsContracts\PaymentMethodReference;
+use Rasuvaeff\PaymentsContracts\PaymentOperationRequest;
+use Rasuvaeff\PaymentsContracts\PaymentReference;
+use Rasuvaeff\PaymentsContracts\PaymentState;
+use Rasuvaeff\PaymentsContracts\RedirectToUrl;
+use Rasuvaeff\PaymentsContracts\RefundReason;
+use Rasuvaeff\PaymentsContracts\RefundReference;
+use Rasuvaeff\PaymentsContracts\RefundState;
+use Rasuvaeff\PaymentsContracts\RetrievePaymentRequest;
+use Rasuvaeff\PaymentsContracts\RetrieveRefundRequest;
+use Rasuvaeff\PaymentsContracts\SandboxCapability;
+use Rasuvaeff\PaymentsContracts\ThreeDsCapability;
+use Rasuvaeff\PaymentsContracts\WebhookCapability;
+use Rasuvaeff\PaymentsContractTests\CancelGatewayAssertions;
+use Rasuvaeff\PaymentsContractTests\CaptureGatewayAssertions;
+use Rasuvaeff\PaymentsContractTests\PaymentGatewayAssertions;
+use Rasuvaeff\PaymentsContractTests\RefundGatewayAssertions;
+use Rasuvaeff\PaymentsStripe\StripeCredentials;
+use Rasuvaeff\PaymentsStripe\StripeGateway;
+use Rasuvaeff\PaymentsStripe\StripeGatewayConfig;
+use Testo\Assert;
+use Testo\Codecov\Covers;
+use Testo\Expect;
+use Testo\Test;
+
+#[Test]
+#[Covers(StripeGateway::class)]
+final class StripeGatewayTest
+{
+    public function createsPaymentWithStripeFormAndContract(): void
+    {
+        $transport = $this->transport('payment-intent-succeeded');
+        $gateway = $this->gateway(transport: $transport);
+        $request = new CreatePaymentRequest(
+            operationId: new OperationId(value: 'op_create'),
+            amount: new Money(minorUnits: 2599, currency: 'USD'),
+            paymentMethod: new PaymentMethodReference(id: 'pm_fixture', kind: 'payment_method'),
+            customer: new CustomerReference(id: 'customer-1', providerId: 'cus_fixture'),
+            captureMethod: CaptureMethod::Manual,
+            confirmationMethod: ConfirmationMethod::Automatic,
+            description: 'Fixture order',
+            metadata: ['order_id' => 42, 'paid' => false],
+            idempotencyKey: 'idem_create',
+        );
+        $attempt = PaymentGatewayAssertions::assertCreatePayment(gateway: $gateway, request: $request);
+        $sent = $transport->requests[0];
+        parse_str((string) $sent->getBody(), $form);
+
+        Assert::same($sent->getMethod(), 'POST');
+        Assert::same((string) $sent->getUri(), 'https://api.stripe.com/v1/payment_intents');
+        Assert::same($sent->getHeaderLine('Authorization'), 'Bearer sk_test_fixture');
+        Assert::same($sent->getHeaderLine('Stripe-Version'), '2026-07-29.dahlia');
+        Assert::same($sent->getHeaderLine('Idempotency-Key'), 'idem_create');
+        Assert::same($form, [
+            'amount' => '2599',
+            'currency' => 'usd',
+            'payment_method' => 'pm_fixture',
+            'capture_method' => 'manual',
+            'confirmation_method' => 'automatic',
+            'confirm' => 'true',
+            'customer' => 'cus_fixture',
+            'description' => 'Fixture order',
+            'metadata' => ['order_id' => '42', 'paid' => 'false'],
+        ]);
+        Assert::same($attempt->state, PaymentState::Succeeded);
+        Assert::same($attempt->payment->id, 'pi_fixtureSucceeded');
+        Assert::same($attempt->requestInfo->requestId, 'req_fixture');
+        Assert::same($attempt->requestInfo->retryAfterSeconds, 3);
+    }
+
+    public function mapsRequiredActionAndFailure(): void
+    {
+        $transport = new QueueTransport(
+            $this->response('payment-intent-requires-action'),
+            $this->response('payment-intent-failed'),
+        );
+        $gateway = $this->gateway(transport: $transport);
+        $action = $gateway->createPayment(request: $this->createRequest(operation: 'op_action'));
+        $failed = $gateway->createPayment(request: $this->createRequest(operation: 'op_failed'));
+
+        Assert::same($action->state, PaymentState::RequiresAction);
+        Assert::instanceOf($action->nextAction, RedirectToUrl::class);
+        Assert::same($action->nextAction->url, 'https://hooks.stripe.test/redirect/fixture');
+        Assert::same($failed->state, PaymentState::Failed);
+        Assert::same($failed->failure?->code, 'card_declined');
+        Assert::same($failed->failure?->details, [
+            'type' => 'card_error',
+            'parameter' => 'payment_method',
+            'decline_code' => 'generic_decline',
+        ]);
+    }
+
+    public function createsPartialRefundWithContract(): void
+    {
+        $transport = $this->transport('refund-succeeded');
+        $gateway = $this->gateway(transport: $transport);
+        $request = new CreateRefundRequest(
+            operationId: new OperationId(value: 'op_refund'),
+            payment: $this->paymentReference(),
+            amount: new Money(minorUnits: 1000, currency: 'USD'),
+            reason: new RefundReason(value: 'requested_by_customer'),
+            idempotencyKey: 'idem_refund',
+        );
+        $attempt = RefundGatewayAssertions::assertCreateRefund(gateway: $gateway, request: $request);
+        parse_str((string) $transport->requests[0]->getBody(), $form);
+
+        Assert::same($form, [
+            'payment_intent' => 'pi_fixtureSucceeded',
+            'amount' => '1000',
+            'reason' => 'requested_by_customer',
+        ]);
+        Assert::same($attempt->state, RefundState::Succeeded);
+        Assert::same($attempt->actualAmount?->minorUnits, 1000);
+    }
+
+    public function mapsFailedRefund(): void
+    {
+        $gateway = $this->gateway(transport: $this->transport('refund-failed'));
+        $attempt = $gateway->createRefund(request: new CreateRefundRequest(
+            operationId: new OperationId(value: 'op_refund_failed'),
+            payment: $this->paymentReference(),
+        ));
+
+        Assert::same($attempt->state, RefundState::Failed);
+        Assert::same($attempt->failure?->code, 'lost_or_stolen_card');
+        Assert::null($attempt->actualAmount);
+    }
+
+    public function retrievesCapturesCancelsAndRetrievesRefund(): void
+    {
+        $transport = new QueueTransport(
+            $this->response('payment-intent-succeeded'),
+            $this->response('payment-intent-succeeded'),
+            $this->response('payment-intent-succeeded'),
+            $this->response('refund-succeeded'),
+        );
+        $gateway = $this->gateway(transport: $transport);
+        $payment = $this->paymentReference();
+        PaymentGatewayAssertions::assertRetrievePayment(
+            gateway: $gateway,
+            request: new RetrievePaymentRequest(
+                operationId: new OperationId(value: 'op_retrieve'),
+                payment: $payment,
+            ),
+        );
+        CaptureGatewayAssertions::assertCapturePayment(
+            gateway: $gateway,
+            request: new CapturePaymentRequest(
+                operationId: new OperationId(value: 'op_capture'),
+                payment: $payment,
+                amount: new Money(minorUnits: 2599, currency: 'USD'),
+                idempotencyKey: 'idem_capture',
+            ),
+        );
+        CancelGatewayAssertions::assertCancelPayment(
+            gateway: $gateway,
+            request: new PaymentOperationRequest(
+                operationId: new OperationId(value: 'op_cancel'),
+                payment: $payment,
+                idempotencyKey: 'idem_cancel',
+            ),
+        );
+        RefundGatewayAssertions::assertRetrieveRefund(
+            gateway: $gateway,
+            request: new RetrieveRefundRequest(
+                operationId: new OperationId(value: 'op_refund_retrieve'),
+                refund: new RefundReference(
+                    provider: $gateway->provider(),
+                    id: 're_fixtureSucceeded',
+                    kind: 'refund',
+                ),
+            ),
+        );
+
+        Assert::same($transport->requests[0]->getMethod(), 'GET');
+        Assert::same((string) $transport->requests[0]->getUri(), 'https://api.stripe.com/v1/payment_intents/pi_fixtureSucceeded');
+        Assert::same((string) $transport->requests[1]->getUri(), 'https://api.stripe.com/v1/payment_intents/pi_fixtureSucceeded/capture');
+        Assert::same((string) $transport->requests[1]->getBody(), 'amount_to_capture=2599');
+        Assert::same((string) $transport->requests[2]->getUri(), 'https://api.stripe.com/v1/payment_intents/pi_fixtureSucceeded/cancel');
+        Assert::same((string) $transport->requests[3]->getUri(), 'https://api.stripe.com/v1/refunds/re_fixtureSucceeded');
+    }
+
+    public function advertisesCapabilitiesByCredentialMode(): void
+    {
+        $test = PaymentGatewayAssertions::assertCapabilities(gateway: $this->gateway(transport: new QueueTransport()));
+        $live = $this->gateway(
+            transport: new QueueTransport(),
+            credentials: new StripeCredentials(secretKey: 'sk_live_fixture'),
+        )->capabilities();
+
+        Assert::same(count($test->all()), 4);
+        Assert::same(count($live->all()), 3);
+        Assert::true($test->get(WebhookCapability::class)?->signatureRequired ?? false);
+        Assert::same($test->get(ThreeDsCapability::class)?->versions, ['2']);
+        Assert::null($test->get(PartialRefundCapability::class)?->maximumRefunds);
+        Assert::same($test->get(SandboxCapability::class)?->environment, 'stripe_test');
+        Assert::null($live->get(SandboxCapability::class));
+    }
+
+    public function rejectsForeignReferencesBeforeTransport(): void
+    {
+        $gateway = $this->gateway(transport: new QueueTransport());
+
+        Expect::exception(\InvalidArgumentException::class);
+        $gateway->createRefund(request: new CreateRefundRequest(
+            operationId: new OperationId(value: 'op_bad'),
+            payment: new PaymentReference(provider: $gateway->provider(), id: 'pay_wrong'),
+        ));
+    }
+
+    public function honorsCustomEndpointAndManualConfirmation(): void
+    {
+        $transport = $this->transport('payment-intent-succeeded');
+        $gateway = $this->gateway(
+            transport: $transport,
+            config: new StripeGatewayConfig(
+                apiBaseUri: 'https://stripe.proxy.test',
+                apiVersion: '2025-12-15.clover',
+            ),
+        );
+        $gateway->createPayment(request: new CreatePaymentRequest(
+            operationId: new OperationId(value: 'op_manual'),
+            amount: new Money(minorUnits: 2599, currency: 'USD'),
+            paymentMethod: new PaymentMethodReference(id: 'pm_fixture'),
+            confirmationMethod: ConfirmationMethod::Manual,
+        ));
+        parse_str((string) $transport->requests[0]->getBody(), $form);
+
+        Assert::same((string) $transport->requests[0]->getUri(), 'https://stripe.proxy.test/v1/payment_intents');
+        Assert::same($transport->requests[0]->getHeaderLine('Stripe-Version'), '2025-12-15.clover');
+        Assert::same($form['confirm'] ?? null, 'false');
+    }
+
+    public function enforcesAllProviderSpecificReferenceGrammars(): void
+    {
+        $gateway = $this->gateway(transport: new QueueTransport());
+        $provider = $gateway->provider();
+        $other = new \Rasuvaeff\PaymentsContracts\PaymentProvider(value: 'other');
+        $cases = [
+            fn() => $gateway->createPayment(request: new CreatePaymentRequest(
+                operationId: new OperationId(value: 'bad_pm'),
+                amount: new Money(minorUnits: 1, currency: 'USD'),
+                paymentMethod: new PaymentMethodReference(id: 'xpm_fixture'),
+            )),
+            fn() => $gateway->createPayment(request: new CreatePaymentRequest(
+                operationId: new OperationId(value: 'bad_kind'),
+                amount: new Money(minorUnits: 1, currency: 'USD'),
+                paymentMethod: new PaymentMethodReference(id: 'pm_fixture', kind: 'card'),
+            )),
+            fn() => $gateway->createPayment(request: new CreatePaymentRequest(
+                operationId: new OperationId(value: 'bad_customer'),
+                amount: new Money(minorUnits: 1, currency: 'USD'),
+                paymentMethod: new PaymentMethodReference(id: 'pm_fixture'),
+                customer: new CustomerReference(id: 'customer', providerId: 'xcus_fixture'),
+            )),
+            fn() => $gateway->retrievePayment(request: new RetrievePaymentRequest(
+                operationId: new OperationId(value: 'bad_retrieve'),
+                payment: new PaymentReference(provider: $other, id: 'pi_fixture'),
+            )),
+            fn() => $gateway->capturePayment(request: new CapturePaymentRequest(
+                operationId: new OperationId(value: 'bad_capture'),
+                payment: new PaymentReference(provider: $provider, id: 'xpi_fixture'),
+            )),
+            fn() => $gateway->cancelPayment(request: new PaymentOperationRequest(
+                operationId: new OperationId(value: 'bad_cancel'),
+                payment: new PaymentReference(provider: $provider, id: 'pi_fixture', kind: 'charge'),
+            )),
+            fn() => $gateway->createRefund(request: new CreateRefundRequest(
+                operationId: new OperationId(value: 'bad_reason'),
+                payment: new PaymentReference(provider: $provider, id: 'pi_fixture'),
+                reason: new RefundReason(value: 'other'),
+            )),
+            fn() => $gateway->retrieveRefund(request: new RetrieveRefundRequest(
+                operationId: new OperationId(value: 'bad_refund'),
+                refund: new RefundReference(provider: $provider, id: 'xre_fixture'),
+            )),
+        ];
+
+        $rejected = 0;
+
+        foreach ($cases as $case) {
+            try {
+                $case();
+                Assert::fail('Expected provider-specific reference validation');
+            } catch (\InvalidArgumentException) {
+                ++$rejected;
+            }
+        }
+
+        Assert::same($rejected, count($cases));
+    }
+
+    public function preservesMetadataBoundaryValuesAndRejectsUnsafeOnes(): void
+    {
+        $transport = $this->transport('payment-intent-succeeded');
+        $this->gateway(transport: $transport)->createPayment(request: new CreatePaymentRequest(
+            operationId: new OperationId(value: 'metadata_boundaries'),
+            amount: new Money(minorUnits: 1, currency: 'USD'),
+            paymentMethod: new PaymentMethodReference(id: 'pm_fixture'),
+            metadata: [str_repeat('k', 40) => str_repeat('v', 500), 'nothing' => null, 'yes' => true],
+        ));
+        parse_str((string) $transport->requests[0]->getBody(), $form);
+
+        Assert::same($form['metadata'][str_repeat('k', 40)] ?? null, str_repeat('v', 500));
+        Assert::same($form['metadata']['nothing'] ?? null, '');
+        Assert::same($form['metadata']['yes'] ?? null, 'true');
+
+        foreach ([
+            ['' => 'value'],
+            [str_repeat('k', 41) => 'value'],
+            ['bad[key]' => 'value'],
+            ['key' => str_repeat('v', 501)],
+        ] as $metadata) {
+            try {
+                $this->gateway(transport: new QueueTransport())->createPayment(request: new CreatePaymentRequest(
+                    operationId: new OperationId(value: 'bad_metadata'),
+                    amount: new Money(minorUnits: 1, currency: 'USD'),
+                    paymentMethod: new PaymentMethodReference(id: 'pm_fixture'),
+                    metadata: $metadata,
+                ));
+                Assert::fail('Expected unsafe Stripe metadata rejection');
+            } catch (\InvalidArgumentException) {
+            }
+        }
+    }
+
+    private function gateway(
+        QueueTransport $transport,
+        ?StripeCredentials $credentials = null,
+        ?StripeGatewayConfig $config = null,
+    ): StripeGateway {
+        $factory = new Psr17Factory();
+
+        return new StripeGateway(
+            credentials: $credentials ?? new StripeCredentials(secretKey: 'sk_test_fixture'),
+            transport: $transport,
+            requestBuilder: new FormRequestBuilder(requestFactory: $factory, streamFactory: $factory),
+            responseDecoder: new JsonResponseDecoder(),
+            clock: new FixedClock(time: new \DateTimeImmutable('@1785686500')),
+            config: $config,
+        );
+    }
+
+    private function transport(string $fixture): QueueTransport
+    {
+        return new QueueTransport($this->response(fixture: $fixture));
+    }
+
+    private function response(string $fixture): Response
+    {
+        return new Response(
+            status: 200,
+            headers: [
+                'Request-Id' => 'req_fixture',
+                'Stripe-Rate-Limit-Remaining' => '99',
+                'Retry-After' => '3',
+            ],
+            body: Fixture::read(name: $fixture),
+        );
+    }
+
+    private function createRequest(string $operation): CreatePaymentRequest
+    {
+        return new CreatePaymentRequest(
+            operationId: new OperationId(value: $operation),
+            amount: new Money(minorUnits: 2599, currency: 'USD'),
+            paymentMethod: new PaymentMethodReference(id: 'pm_fixture'),
+        );
+    }
+
+    private function paymentReference(): PaymentReference
+    {
+        return new PaymentReference(
+            provider: $this->gateway(transport: new QueueTransport())->provider(),
+            id: 'pi_fixtureSucceeded',
+            kind: 'payment_intent',
+        );
+    }
+}

@@ -1,0 +1,77 @@
+# AGENTS.md — payments-stripe
+
+Guidance for AI agents working on this package. Read before changing code.
+
+## What this is
+
+`rasuvaeff/payments-stripe` is a framework-free Stripe PaymentIntent, refund and
+webhook adapter. Its public namespace is `Rasuvaeff\PaymentsStripe`; it
+implements provider-neutral gateway contracts using transport primitives from
+`rasuvaeff/payments`, without depending on the Stripe SDK.
+
+## Golden rules
+
+1. **Verification is mandatory.** Never claim "done" without a fresh green
+   `composer build`. "Should work" does not count.
+2. **No suppressions.** No `@psalm-suppress`, no baseline. Fix the root cause.
+3. **Exact bytes and pinned semantics.** Verify Stripe signatures over the
+   untouched raw body and keep response mappings aligned with the pinned API
+   version plus the versioned, redacted fixtures.
+4. **Preserve the public contract.** Update README + tests with any API change.
+
+## Commands
+
+No PHP/Composer on the host — run in Docker via the `composer:2` image.
+
+```bash
+docker run --rm -v "$PWD":/app -w /app composer:2 composer build
+docker run --rm -v "$PWD":/app -w /app composer:2 composer cs:fix
+docker run --rm -v "$PWD":/app -w /app composer:2 composer psalm
+docker run --rm -v "$PWD":/app -w /app composer:2 composer test
+docker run --rm -v "$PWD":/app -w /app composer:2 composer release-check
+```
+
+Or with Make:
+
+```bash
+make build
+make cs-fix
+make psalm
+make test
+make test-coverage
+make mutation
+make release-check
+```
+
+`composer.lock` is gitignored (library). `make test-coverage` and
+`make mutation` bootstrap `pcov` inside the container.
+
+## Invariants & gotchas
+
+- Money is integer minor units. Never use floats or assume two decimal places.
+- Stripe requests use `FormRequestBuilder`; credentials stay in headers and
+  never enter URIs, logs, exceptions, diagnostics or fixtures.
+- `PaymentReference` accepts only Stripe `pi_*` IDs and `payment_intent` kind;
+  refunds use `re_*` and `refund`.
+- Signature validation uses `timestamp.rawBody`, HMAC-SHA256, constant-time
+  comparison and the injected PSR-20 clock. Never normalize JSON first.
+- Mappers retain normalized state and allow-listed diagnostics only. Raw webhook
+  payloads and `client_secret` values must not cross the durable boundary.
+- `fixtures/v1/` is a public compatibility surface: keep it redacted,
+  deterministic and byte-stable. Create a new version for incompatible shapes.
+- Code: `declare(strict_types=1)`, `final readonly class`, `#[\Override]`,
+  explicit types.
+- Validation patterns anchor with `\z`, never `$`.
+- `examples/` is part of the public contract: keep scripts runnable and update
+  `examples/README.md` when example usage changes.
+- **CI workflows are SHA-pinned.** Every `uses:` in `.github/workflows/*.yml`
+  references a 40-char commit SHA with a `# vN` trailing comment. Keep
+  `permissions: { contents: read }` and `persist-credentials: false`. Verify
+  with `zizmor --persona=auditor .github/`.
+
+## When you finish
+
+- Update `README.md` and `README.ru.md` together, plus fixtures/examples when
+  provider usage changes; update `CHANGELOG.md` when releasing.
+- Re-run `composer build`; for API or release changes, also run
+  `make release-check` and report the output.

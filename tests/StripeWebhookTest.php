@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\PaymentsStripe\Tests;
 
+use Rasuvaeff\Payments\InvalidWebhook;
 use Rasuvaeff\Payments\MalformedResponseException;
 use Rasuvaeff\Payments\UnsupportedWebhookEventException;
+use Rasuvaeff\Payments\ValidWebhook;
 use Rasuvaeff\Payments\WebhookInput;
 use Rasuvaeff\PaymentsContracts\PaymentProvider;
 use Rasuvaeff\PaymentsContracts\PaymentState;
@@ -45,9 +47,8 @@ final class StripeWebhookTest
         );
         $result = $this->validator()->validate(input: $input);
 
-        Assert::true($result->valid);
+        Assert::instanceOf($result, ValidWebhook::class);
         Assert::same($result->providerEventId, 'evt_fixturePaymentSucceeded');
-        Assert::null($result->reason);
     }
 
     public function enforcesProviderHeaderAndEventIdGrammars(): void
@@ -58,7 +59,7 @@ final class StripeWebhookTest
             provider: new PaymentProvider(value: 'other'),
             headers: ['Stripe-Signature' => 't=' . self::NOW . ',v1=' . $this->signature(body: $body)],
         );
-        Assert::false($this->validator()->validate(input: $foreign)->valid);
+        Assert::instanceOf($this->validator()->validate(input: $foreign), InvalidWebhook::class);
 
         foreach ([
             '',
@@ -67,7 +68,10 @@ final class StripeWebhookTest
             't=x' . self::NOW . ',v1=' . $this->signature(body: $body),
             't=' . self::NOW . ',v1=x' . $this->signature(body: $body),
         ] as $header) {
-            Assert::false($this->validator()->validate(input: $this->input(body: $body, signature: $header))->valid);
+            Assert::instanceOf(
+                $this->validator()->validate(input: $this->input(body: $body, signature: $header)),
+                InvalidWebhook::class,
+            );
         }
 
         foreach (['bad_evt_fixture', 'xevt_fixture', 'evt_' . str_repeat('x', 252)] as $eventId) {
@@ -76,7 +80,7 @@ final class StripeWebhookTest
                 body: $invalidBody,
                 signature: 't=' . self::NOW . ',v1=' . $this->signature(body: $invalidBody),
             ));
-            Assert::false($result->valid);
+            Assert::instanceOf($result, InvalidWebhook::class);
         }
     }
 
@@ -91,17 +95,17 @@ final class StripeWebhookTest
                 timestamp: $boundaryTimestamp,
             ),
         ));
-        Assert::true($boundary->valid);
+        Assert::instanceOf($boundary, ValidWebhook::class);
 
         $zeroTolerance = new StripeWebhookValidator(
             secret: new StripeWebhookSecret(value: 'whsec_fixture'),
             clock: new FixedClock(time: new \DateTimeImmutable('@' . self::NOW)),
             toleranceSeconds: 0,
         );
-        Assert::true($zeroTolerance->validate(input: $this->input(
+        Assert::instanceOf($zeroTolerance->validate(input: $this->input(
             body: $body,
             signature: 't=' . self::NOW . ',v1=' . $this->signature(body: $body),
-        ))->valid);
+        )), ValidWebhook::class);
 
         foreach ([-1, 86_401] as $tolerance) {
             try {
@@ -116,10 +120,10 @@ final class StripeWebhookTest
         }
 
         $invalidBody = '{';
-        Assert::false($this->validator()->validate(input: $this->input(
+        Assert::instanceOf($this->validator()->validate(input: $this->input(
             body: $invalidBody,
             signature: 't=' . self::NOW . ',v1=' . $this->signature(body: $invalidBody),
-        ))->valid);
+        )), InvalidWebhook::class);
     }
 
     #[DataProvider('invalidSignatureProvider')]
@@ -131,8 +135,7 @@ final class StripeWebhookTest
             : $signature);
         $result = $this->validator()->validate(input: $this->input(body: $body, signature: $header));
 
-        Assert::false($result->valid);
-        Assert::null($result->providerEventId);
+        Assert::instanceOf($result, InvalidWebhook::class);
     }
 
     /** @return iterable<string, array{int, string}> */
@@ -154,7 +157,7 @@ final class StripeWebhookTest
             signature: 't=' . self::NOW . ',v1=' . $this->signature(body: $body),
         ));
 
-        Assert::false($result->valid);
+        Assert::instanceOf($result, InvalidWebhook::class);
     }
 
     /** @return array<string, ArbitraryInterface> */
@@ -205,6 +208,101 @@ final class StripeWebhookTest
         );
         Assert::null($recognizer->recognize(providerEventType: 'payment intent succeeded'));
         Assert::null($recognizer->recognize(providerEventType: str_repeat('a', 256)));
+    }
+
+    public function acceptsMaximumTolerance(): void
+    {
+        $validator = new StripeWebhookValidator(
+            secret: new StripeWebhookSecret(value: 'whsec_fixture'),
+            clock: new FixedClock(time: new \DateTimeImmutable('@' . self::NOW)),
+            toleranceSeconds: 86_400,
+        );
+        $body = Fixture::read(name: 'webhook-payment-intent-succeeded');
+
+        Assert::instanceOf(
+            $validator->validate(input: $this->input(
+                body: $body,
+                signature: 't=' . (self::NOW - 86_400) . ',v1=' . $this->signature(body: $body, timestamp: self::NOW - 86_400),
+            )),
+            ValidWebhook::class,
+        );
+    }
+
+    #[DataProvider('invalidReasonProvider')]
+    public function reportsTheExactReasonForEachRejection(string $signature, string $reason): void
+    {
+        $body = Fixture::read(name: 'webhook-payment-intent-succeeded');
+        $header = str_replace('{sig}', $this->signature(body: $body), $signature);
+        $result = $this->validator()->validate(input: $this->input(body: $body, signature: $header));
+
+        Assert::instanceOf($result, InvalidWebhook::class);
+        Assert::same($result->reason, $reason);
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function invalidReasonProvider(): iterable
+    {
+        $malformed = 'Stripe-Signature header is malformed';
+
+        yield 'timestamp without signature' => ['t=' . self::NOW, $malformed];
+        yield 'signature without timestamp' => ['v1={sig}', $malformed];
+        yield 'timestamp value with leading space' => ['t= ' . self::NOW . ',v1={sig}', $malformed];
+        yield 'timestamp beyond integer range' => ['t=' . str_repeat('9', 30) . ',v1={sig}', $malformed];
+        yield 'signature failing the hex grammar' => ['t=' . self::NOW . ',v1=not-hex', $malformed];
+        yield 'timestamp carrying a second separator' => ['t=' . self::NOW . '=x,v1={sig}', $malformed];
+        yield 'epoch timestamp is parsed, not discarded' => [
+            't=0,v1={sig}',
+            'Stripe webhook timestamp is outside the allowed tolerance',
+        ];
+        yield 'wrong hmac' => ['t=' . self::NOW . ',v1=' . str_repeat('a', 64), 'Stripe webhook signature is invalid'];
+    }
+
+    public function reportsNonObjectBodyAfterSignatureCheck(): void
+    {
+        $body = '[]';
+        $result = $this->validator()->validate(input: $this->input(
+            body: $body,
+            signature: 't=' . self::NOW . ',v1=' . $this->signature(body: $body),
+        ));
+
+        Assert::instanceOf($result, InvalidWebhook::class);
+        Assert::same($result->reason, 'Stripe webhook body is not a JSON object');
+    }
+
+    public function acceptsEventIdAtTheLengthBoundary(): void
+    {
+        $body = '{"id":"evt_' . str_repeat('a', 251) . '","type":"payment_intent.succeeded"}';
+        $result = $this->validator()->validate(input: $this->input(
+            body: $body,
+            signature: 't=' . self::NOW . ',v1=' . $this->signature(body: $body),
+        ));
+
+        Assert::instanceOf($result, ValidWebhook::class);
+        Assert::same(strlen($result->providerEventId), 255);
+    }
+
+    public function recognizesTypeAtTheLengthBoundaryAndRequiresAStartAnchor(): void
+    {
+        $recognizer = new StripeWebhookEventRecognizer();
+        $longest = str_repeat('a', 252) . '.bb';
+
+        Assert::same(strlen($longest), 255);
+        Assert::instanceOf($recognizer->recognize(providerEventType: $longest), ProviderEventType::class);
+        Assert::null($recognizer->recognize(providerEventType: '9payment_intent.succeeded'));
+    }
+
+    #[DataProvider('unusableEventTypeProvider')]
+    public function extractsNothingFromAnUnusableTypeField(string $body): void
+    {
+        Assert::null((new StripeWebhookEventTypeExtractor())->extract(input: $this->input(body: $body)));
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function unusableEventTypeProvider(): iterable
+    {
+        yield 'absent' => ['{"id":"evt_1"}'];
+        yield 'not a string' => ['{"id":"evt_1","type":7}'];
+        yield 'empty string' => ['{"id":"evt_1","type":""}'];
     }
 
     public function reportsRecognizedButUnsupportedEvents(): void
@@ -267,6 +365,75 @@ final class StripeWebhookTest
         }
 
         Assert::same($rejected, count($cases));
+    }
+
+    #[DataProvider('nonPaymentPrefixProvider')]
+    public function requiresTheDotSeparatedPrefixNotJustTheWord(string $typeName): void
+    {
+        $body = '{"id":"evt_1","created":1785686402,"type":"' . $typeName . '","data":{"object":{"id":"pi_1","status":"succeeded"}}}';
+
+        Expect::exception(UnsupportedWebhookEventException::class)
+            ->withMessage('Stripe webhook event "' . $typeName . '" is not a payment or refund event');
+        (new StripeWebhookPayloadMapper())->map(
+            input: $this->input(body: $body),
+            type: new ProviderEventType(provider: $this->provider(), name: $typeName),
+        );
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function nonPaymentPrefixProvider(): iterable
+    {
+        yield 'payment prefix without separator' => ['payment_intentx.succeeded'];
+        yield 'refund prefix without separator' => ['refundx.failed'];
+    }
+
+    public function reportsTheExactMalformedReferenceMessage(): void
+    {
+        $body = '{"id":"evt_1","created":1785686402,"type":"payment_intent.succeeded","data":{"object":{"id":"xpi_1","status":"succeeded"}}}';
+
+        Expect::exception(MalformedResponseException::class)
+            ->withMessage('Stripe PaymentIntent id has invalid format');
+        (new StripeWebhookPayloadMapper())->map(
+            input: $this->input(body: $body),
+            type: new ProviderEventType(provider: $this->provider(), name: 'payment_intent.succeeded'),
+        );
+    }
+
+    public function rejectsNonStringNonObjectPaymentIntentOnRefund(): void
+    {
+        $body = '{"id":"evt_1","created":1785686402,"type":"refund.failed","data":{"object":{"id":"re_1","payment_intent":7,"status":"failed"}}}';
+
+        Expect::exception(MalformedResponseException::class)
+            ->withMessage('Stripe refund webhook must reference a PaymentIntent');
+        (new StripeWebhookPayloadMapper())->map(
+            input: $this->input(body: $body),
+            type: new ProviderEventType(provider: $this->provider(), name: 'refund.failed'),
+        );
+    }
+
+    public function rejectsListShapedPaymentIntentOnRefund(): void
+    {
+        $body = '{"id":"evt_1","created":1785686402,"type":"refund.failed","data":{"object":{"id":"re_1","payment_intent":[],"status":"failed"}}}';
+
+        Expect::exception(MalformedResponseException::class)
+            ->withMessage('Stripe response field "payment_intent" must be an object or null');
+        (new StripeWebhookPayloadMapper())->map(
+            input: $this->input(body: $body),
+            type: new ProviderEventType(provider: $this->provider(), name: 'refund.failed'),
+        );
+    }
+
+    public function acceptsReferenceIdAtTheLengthBoundary(): void
+    {
+        $paymentId = 'pi_' . str_repeat('a', 252);
+        $body = '{"id":"evt_1","created":1785686402,"type":"payment_intent.succeeded","data":{"object":{"id":"'
+            . $paymentId . '","status":"succeeded"}}}';
+        $event = (new StripeWebhookPayloadMapper())->map(
+            input: $this->input(body: $body),
+            type: new ProviderEventType(provider: $this->provider(), name: 'payment_intent.succeeded'),
+        );
+
+        Assert::same(strlen($event->payment->id), 255);
     }
 
     private function validator(): StripeWebhookValidator

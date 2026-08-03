@@ -9,11 +9,31 @@ namespace Rasuvaeff\PaymentsStripe;
  */
 final readonly class StripeGatewayConfig
 {
+    private const string API_VERSION_PATTERN = '/^[0-9]{4}-[0-9]{2}-[0-9]{2}\.[a-z]+\z/';
+
+    /** @var non-empty-string */
+    public string $apiBaseUri;
+
+    /** @var non-empty-string */
+    public string $apiVersion;
+
     public function __construct(
-        public string $apiBaseUri = 'https://api.stripe.com',
-        public string $apiVersion = '2026-07-29.dahlia',
+        string $apiBaseUri = 'https://api.stripe.com',
+        string $apiVersion = '2026-07-29.dahlia',
     ) {
-        $parts = parse_url($apiBaseUri);
+        $this->assertBaseUri(value: $apiBaseUri);
+        $this->assertApiVersion(value: $apiVersion);
+
+        $this->apiBaseUri = $apiBaseUri;
+        $this->apiVersion = $apiVersion;
+    }
+
+    /**
+     * @psalm-assert non-empty-string $value
+     */
+    private function assertBaseUri(string $value): void
+    {
+        $parts = parse_url($value);
 
         if (
             !is_array($parts)
@@ -21,12 +41,18 @@ final readonly class StripeGatewayConfig
             || !isset($parts['host'])
             || isset($parts['query'])
             || isset($parts['fragment'])
-            || str_ends_with($apiBaseUri, '/')
+            || str_ends_with($value, '/')
         ) {
             throw new \InvalidArgumentException('Stripe API base URI must be an absolute HTTPS URI without a trailing slash');
         }
+    }
 
-        if (preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}\.[a-z]+\z/', $apiVersion) !== 1) {
+    /**
+     * @psalm-assert non-empty-string $value
+     */
+    private function assertApiVersion(string $value): void
+    {
+        if (preg_match(self::API_VERSION_PATTERN, $value) !== 1) {
             throw new \InvalidArgumentException('Invalid Stripe API version');
         }
     }

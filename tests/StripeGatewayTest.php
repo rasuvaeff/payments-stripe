@@ -19,6 +19,7 @@ use Rasuvaeff\PaymentsContracts\OperationId;
 use Rasuvaeff\PaymentsContracts\PartialRefundCapability;
 use Rasuvaeff\PaymentsContracts\PaymentMethodReference;
 use Rasuvaeff\PaymentsContracts\PaymentOperationRequest;
+use Rasuvaeff\PaymentsContracts\PaymentProvider;
 use Rasuvaeff\PaymentsContracts\PaymentReference;
 use Rasuvaeff\PaymentsContracts\PaymentState;
 use Rasuvaeff\PaymentsContracts\RedirectToUrl;
@@ -341,6 +342,113 @@ final class StripeGatewayTest
             } catch (\InvalidArgumentException) {
             }
         }
+    }
+
+    public function omitsCustomerWhenTheReferenceCarriesNoProviderId(): void
+    {
+        $transport = $this->transport('payment-intent-succeeded');
+        $gateway = $this->gateway(transport: $transport);
+        $gateway->createPayment(request: new CreatePaymentRequest(
+            operationId: new OperationId(value: 'op_no_provider_customer'),
+            amount: new Money(minorUnits: 2599, currency: 'USD'),
+            paymentMethod: new PaymentMethodReference(id: 'pm_fixture'),
+            customer: new CustomerReference(id: 'customer-1'),
+        ));
+        parse_str((string) $transport->requests[0]->getBody(), $form);
+
+        Assert::false(array_key_exists('customer', $form));
+    }
+
+    public function acceptsAPaymentReferenceWithoutAKind(): void
+    {
+        $transport = $this->transport('payment-intent-succeeded');
+        $gateway = $this->gateway(transport: $transport);
+        $attempt = $gateway->retrievePayment(request: new RetrievePaymentRequest(
+            operationId: new OperationId(value: 'op_no_kind'),
+            payment: new PaymentReference(provider: $gateway->provider(), id: 'pi_fixtureSucceeded'),
+        ));
+
+        Assert::same($attempt->payment->id, 'pi_fixtureSucceeded');
+    }
+
+    public function rejectsAPaymentReferenceWithAForeignKind(): void
+    {
+        $gateway = $this->gateway(transport: new QueueTransport());
+
+        Expect::exception(\InvalidArgumentException::class)
+            ->withMessage('Stripe payment reference must use provider stripe, a pi_ id and payment_intent kind');
+        $gateway->retrievePayment(request: new RetrievePaymentRequest(
+            operationId: new OperationId(value: 'op_foreign_kind'),
+            payment: new PaymentReference(provider: $gateway->provider(), id: 'pi_fixtureSucceeded', kind: 'charge'),
+        ));
+    }
+
+    public function rejectsAnOtherwiseValidPaymentReferenceFromAnotherProvider(): void
+    {
+        $gateway = $this->gateway(transport: new QueueTransport());
+
+        Expect::exception(\InvalidArgumentException::class)
+            ->withMessage('Stripe payment reference must use provider stripe, a pi_ id and payment_intent kind');
+        $gateway->retrievePayment(request: new RetrievePaymentRequest(
+            operationId: new OperationId(value: 'op_foreign_provider'),
+            payment: new PaymentReference(
+                provider: new PaymentProvider(value: 'other'),
+                id: 'pi_fixtureSucceeded',
+                kind: 'payment_intent',
+            ),
+        ));
+    }
+
+    public function namesTheUnsupportedRefundReason(): void
+    {
+        $gateway = $this->gateway(transport: new QueueTransport());
+
+        Expect::exception(\InvalidArgumentException::class)
+            ->withMessage('Unsupported Stripe refund reason "other"');
+        $gateway->createRefund(request: new CreateRefundRequest(
+            operationId: new OperationId(value: 'op_bad_reason'),
+            payment: $this->paymentReference(),
+            reason: new RefundReason(value: 'other'),
+        ));
+    }
+
+    public function acceptsARefundReferenceWithoutAKind(): void
+    {
+        $gateway = $this->gateway(transport: $this->transport('refund-succeeded'));
+        $attempt = $gateway->retrieveRefund(request: new RetrieveRefundRequest(
+            operationId: new OperationId(value: 'op_refund_no_kind'),
+            refund: new RefundReference(provider: $gateway->provider(), id: 're_fixtureSucceeded'),
+        ));
+
+        Assert::same($attempt->refund->id, 're_fixtureSucceeded');
+    }
+
+    public function rejectsARefundReferenceWithAForeignKind(): void
+    {
+        $gateway = $this->gateway(transport: new QueueTransport());
+
+        Expect::exception(\InvalidArgumentException::class)
+            ->withMessage('Stripe refund reference must use provider stripe, a re_ id and refund kind');
+        $gateway->retrieveRefund(request: new RetrieveRefundRequest(
+            operationId: new OperationId(value: 'op_refund_foreign_kind'),
+            refund: new RefundReference(provider: $gateway->provider(), id: 're_fixtureSucceeded', kind: 'charge'),
+        ));
+    }
+
+    public function rejectsAnOtherwiseValidRefundReferenceFromAnotherProvider(): void
+    {
+        $gateway = $this->gateway(transport: new QueueTransport());
+
+        Expect::exception(\InvalidArgumentException::class)
+            ->withMessage('Stripe refund reference must use provider stripe, a re_ id and refund kind');
+        $gateway->retrieveRefund(request: new RetrieveRefundRequest(
+            operationId: new OperationId(value: 'op_refund_foreign_provider'),
+            refund: new RefundReference(
+                provider: new PaymentProvider(value: 'other'),
+                id: 're_fixtureSucceeded',
+                kind: 'refund',
+            ),
+        ));
     }
 
     private function gateway(

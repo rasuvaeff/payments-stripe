@@ -273,7 +273,6 @@ final readonly class StripeGateway implements
             }
 
             $encoded = match (true) {
-                $value === null => '',
                 is_bool($value) => $value ? 'true' : 'false',
                 default => (string) $value,
             };

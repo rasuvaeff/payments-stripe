@@ -25,6 +25,8 @@ use Rasuvaeff\PaymentsStripe\Internal\StripeWebhookPayload;
  */
 final readonly class StripeWebhookPayloadMapper implements WebhookPayloadMapperInterface
 {
+    private const int ID_MAXIMUM_LENGTH = 255;
+
     #[\Override]
     public function map(WebhookInput $input, ProviderEventType $type): ObservedPaymentEvent
     {
@@ -118,6 +120,7 @@ final readonly class StripeWebhookPayloadMapper implements WebhookPayloadMapperI
 
     /**
      * @param array<string, mixed> $object
+     * @return non-empty-string
      */
     private function paymentIntentId(array $object): string
     {
@@ -141,9 +144,12 @@ final readonly class StripeWebhookPayloadMapper implements WebhookPayloadMapperI
         throw new MalformedResponseException('Stripe refund webhook must reference a PaymentIntent');
     }
 
+    /**
+     * @psalm-assert non-empty-string $id
+     */
     private function assertId(string $id, string $prefix, string $name): void
     {
-        if (preg_match('/^' . preg_quote($prefix, '/') . '[A-Za-z0-9]+\z/', $id) !== 1 || strlen($id) > 255) {
+        if (preg_match('/^' . preg_quote($prefix, '/') . '[A-Za-z0-9]+\z/', $id) !== 1 || strlen($id) > self::ID_MAXIMUM_LENGTH) {
             throw new MalformedResponseException($name . ' has invalid format');
         }
     }

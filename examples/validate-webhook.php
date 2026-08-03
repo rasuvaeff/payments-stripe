@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Psr\Clock\ClockInterface;
+use Rasuvaeff\Payments\InvalidWebhook;
 use Rasuvaeff\Payments\WebhookInput;
 use Rasuvaeff\PaymentsContracts\PaymentProvider;
 use Rasuvaeff\PaymentsContracts\ProviderEventType;
@@ -40,8 +41,8 @@ $input = new WebhookInput(
 );
 $validation = (new StripeWebhookValidator(secret: $secret, clock: $clock))->validate(input: $input);
 
-if (!$validation->valid) {
-    throw new RuntimeException($validation->reason ?? 'Webhook validation failed');
+if ($validation instanceof InvalidWebhook) {
+    throw new RuntimeException($validation->reason);
 }
 
 $typeName = (new StripeWebhookEventTypeExtractor())->extract(input: $input);

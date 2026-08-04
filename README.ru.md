@@ -16,7 +16,7 @@ Stripe SDK и зависимостей от фреймворка.
 ## Требования
 
 - PHP 8.3-8.5 с `ext-filter`
-- `rasuvaeff/payments` и `rasuvaeff/payments-contracts`
+- `rasuvaeff/payments`
 - PSR-17 фабрики запросов/потоков, `TransportInterface` и часы PSR-20
 
 По умолчанию адаптер фиксирует Stripe API `2026-07-29.dahlia`.
@@ -57,10 +57,10 @@ $gateway = new StripeGateway(
 Создание PaymentIntent с целым количеством minor units и Stripe references:
 
 ```php
-use Rasuvaeff\PaymentsContracts\CreatePaymentRequest;
-use Rasuvaeff\PaymentsContracts\Money;
-use Rasuvaeff\PaymentsContracts\OperationId;
-use Rasuvaeff\PaymentsContracts\PaymentMethodReference;
+use Rasuvaeff\Payments\CreatePaymentRequest;
+use Rasuvaeff\Payments\Money;
+use Rasuvaeff\Payments\OperationId;
+use Rasuvaeff\Payments\PaymentMethodReference;
 
 $attempt = $gateway->createPayment(request: new CreatePaymentRequest(
     operationId: new OperationId(value: 'checkout-2026-0001'),

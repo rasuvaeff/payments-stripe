@@ -16,7 +16,7 @@ without the Stripe SDK or framework dependencies.
 ## Requirements
 
 - PHP 8.3-8.5 with `ext-filter`
-- `rasuvaeff/payments` and `rasuvaeff/payments-contracts`
+- `rasuvaeff/payments`
 - PSR-17 request/stream factories, a `TransportInterface`, and a PSR-20 clock
 
 The adapter pins Stripe API version `2026-07-29.dahlia` by default.
@@ -57,10 +57,10 @@ $gateway = new StripeGateway(
 Create a PaymentIntent using integer minor units and Stripe references:
 
 ```php
-use Rasuvaeff\PaymentsContracts\CreatePaymentRequest;
-use Rasuvaeff\PaymentsContracts\Money;
-use Rasuvaeff\PaymentsContracts\OperationId;
-use Rasuvaeff\PaymentsContracts\PaymentMethodReference;
+use Rasuvaeff\Payments\CreatePaymentRequest;
+use Rasuvaeff\Payments\Money;
+use Rasuvaeff\Payments\OperationId;
+use Rasuvaeff\Payments\PaymentMethodReference;
 
 $attempt = $gateway->createPayment(request: new CreatePaymentRequest(
     operationId: new OperationId(value: 'checkout-2026-0001'),

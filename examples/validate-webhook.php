@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 use Psr\Clock\ClockInterface;
 use Rasuvaeff\Payments\InvalidWebhook;
+use Rasuvaeff\Payments\PaymentProvider;
+use Rasuvaeff\Payments\ProviderEventType;
 use Rasuvaeff\Payments\WebhookInput;
-use Rasuvaeff\PaymentsContracts\PaymentProvider;
-use Rasuvaeff\PaymentsContracts\ProviderEventType;
 use Rasuvaeff\PaymentsStripe\StripeWebhookEventRecognizer;
 use Rasuvaeff\PaymentsStripe\StripeWebhookEventTypeExtractor;
 use Rasuvaeff\PaymentsStripe\StripeWebhookPayloadMapper;

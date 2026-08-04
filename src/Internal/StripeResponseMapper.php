@@ -6,19 +6,19 @@ namespace Rasuvaeff\PaymentsStripe\Internal;
 
 use Psr\Http\Message\ResponseInterface;
 use Rasuvaeff\Payments\MalformedResponseException;
-use Rasuvaeff\PaymentsContracts\Money;
-use Rasuvaeff\PaymentsContracts\NextAction;
-use Rasuvaeff\PaymentsContracts\OperationId;
-use Rasuvaeff\PaymentsContracts\PaymentAttempt;
-use Rasuvaeff\PaymentsContracts\PaymentFailure;
-use Rasuvaeff\PaymentsContracts\PaymentReference;
-use Rasuvaeff\PaymentsContracts\PaymentState;
-use Rasuvaeff\PaymentsContracts\ProviderRequestInfo;
-use Rasuvaeff\PaymentsContracts\RedirectToUrl;
-use Rasuvaeff\PaymentsContracts\RefundAttempt;
-use Rasuvaeff\PaymentsContracts\RefundReference;
-use Rasuvaeff\PaymentsContracts\RefundState;
-use Rasuvaeff\PaymentsContracts\UseSdk;
+use Rasuvaeff\Payments\Money;
+use Rasuvaeff\Payments\NextAction;
+use Rasuvaeff\Payments\OperationId;
+use Rasuvaeff\Payments\PaymentAttempt;
+use Rasuvaeff\Payments\PaymentFailure;
+use Rasuvaeff\Payments\PaymentReference;
+use Rasuvaeff\Payments\PaymentState;
+use Rasuvaeff\Payments\ProviderRequestInfo;
+use Rasuvaeff\Payments\RedirectToUrl;
+use Rasuvaeff\Payments\RefundAttempt;
+use Rasuvaeff\Payments\RefundReference;
+use Rasuvaeff\Payments\RefundState;
+use Rasuvaeff\Payments\UseSdk;
 
 /**
  * @internal

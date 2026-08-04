@@ -6,13 +6,13 @@ namespace Rasuvaeff\PaymentsStripe\Tests;
 
 use Rasuvaeff\Payments\InvalidWebhook;
 use Rasuvaeff\Payments\MalformedResponseException;
+use Rasuvaeff\Payments\PaymentProvider;
+use Rasuvaeff\Payments\PaymentState;
+use Rasuvaeff\Payments\ProviderEventType;
+use Rasuvaeff\Payments\RefundState;
 use Rasuvaeff\Payments\UnsupportedWebhookEventException;
 use Rasuvaeff\Payments\ValidWebhook;
 use Rasuvaeff\Payments\WebhookInput;
-use Rasuvaeff\PaymentsContracts\PaymentProvider;
-use Rasuvaeff\PaymentsContracts\PaymentState;
-use Rasuvaeff\PaymentsContracts\ProviderEventType;
-use Rasuvaeff\PaymentsContracts\RefundState;
 use Rasuvaeff\PaymentsStripe\StripeWebhookEventRecognizer;
 use Rasuvaeff\PaymentsStripe\StripeWebhookEventTypeExtractor;
 use Rasuvaeff\PaymentsStripe\StripeWebhookPayloadMapper;

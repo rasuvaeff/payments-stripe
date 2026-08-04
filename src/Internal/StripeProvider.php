@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\PaymentsStripe\Internal;
 
-use Rasuvaeff\PaymentsContracts\PaymentProvider;
+use Rasuvaeff\Payments\PaymentProvider;
 
 /**
  * @internal

@@ -6,10 +6,10 @@ namespace Rasuvaeff\PaymentsStripe;
 
 use Psr\Clock\ClockInterface;
 use Rasuvaeff\Payments\InvalidWebhook;
+use Rasuvaeff\Payments\PaymentProvider;
 use Rasuvaeff\Payments\ValidWebhook;
 use Rasuvaeff\Payments\WebhookInput;
 use Rasuvaeff\Payments\WebhookValidatorInterface;
-use Rasuvaeff\PaymentsContracts\PaymentProvider;
 use Rasuvaeff\PaymentsStripe\Internal\StripeProvider;
 use Rasuvaeff\PaymentsStripe\Internal\StripeVocabulary;
 use Rasuvaeff\PaymentsStripe\Internal\StripeWebhookPayload;

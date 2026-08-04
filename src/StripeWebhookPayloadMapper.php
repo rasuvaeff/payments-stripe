@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace Rasuvaeff\PaymentsStripe;
 
 use Rasuvaeff\Payments\MalformedResponseException;
+use Rasuvaeff\Payments\ObservedPaymentEvent;
+use Rasuvaeff\Payments\PaymentReference;
+use Rasuvaeff\Payments\ProviderEventType;
+use Rasuvaeff\Payments\RefundReference;
 use Rasuvaeff\Payments\UnsupportedWebhookEventException;
 use Rasuvaeff\Payments\WebhookInput;
 use Rasuvaeff\Payments\WebhookPayloadMapperInterface;
-use Rasuvaeff\PaymentsContracts\ObservedPaymentEvent;
-use Rasuvaeff\PaymentsContracts\PaymentReference;
-use Rasuvaeff\PaymentsContracts\ProviderEventType;
-use Rasuvaeff\PaymentsContracts\RefundReference;
 use Rasuvaeff\PaymentsStripe\Internal\StripePayload;
 use Rasuvaeff\PaymentsStripe\Internal\StripeProvider;
 use Rasuvaeff\PaymentsStripe\Internal\StripeResponseMapper;

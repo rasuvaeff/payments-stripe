@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\PaymentsStripe\Tests;
 
-use Rasuvaeff\PaymentsContracts\PaymentState;
-use Rasuvaeff\PaymentsContracts\RefundState;
+use Rasuvaeff\Payments\PaymentState;
+use Rasuvaeff\Payments\RefundState;
 use Rasuvaeff\PaymentsStripe\Internal\StripeResponseMapper;
 use Rasuvaeff\PropertyTesting\ArbitraryInterface;
 use Rasuvaeff\PropertyTesting\Gen;

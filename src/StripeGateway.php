@@ -5,31 +5,31 @@ declare(strict_types=1);
 namespace Rasuvaeff\PaymentsStripe;
 
 use Psr\Clock\ClockInterface;
+use Rasuvaeff\Payments\CancelGatewayInterface;
+use Rasuvaeff\Payments\CapabilitySet;
+use Rasuvaeff\Payments\CaptureGatewayInterface;
+use Rasuvaeff\Payments\CapturePaymentRequest;
+use Rasuvaeff\Payments\ConfirmationMethod;
+use Rasuvaeff\Payments\CreatePaymentRequest;
+use Rasuvaeff\Payments\CreateRefundRequest;
 use Rasuvaeff\Payments\JsonResponseDecoder;
+use Rasuvaeff\Payments\PartialRefundCapability;
+use Rasuvaeff\Payments\PaymentAttempt;
+use Rasuvaeff\Payments\PaymentGatewayInterface;
+use Rasuvaeff\Payments\PaymentOperationRequest;
+use Rasuvaeff\Payments\PaymentProvider;
+use Rasuvaeff\Payments\PaymentReference;
+use Rasuvaeff\Payments\ProviderRequestInfo;
+use Rasuvaeff\Payments\RefundAttempt;
+use Rasuvaeff\Payments\RefundGatewayInterface;
+use Rasuvaeff\Payments\RefundReference;
 use Rasuvaeff\Payments\RequestBuilderInterface;
+use Rasuvaeff\Payments\RetrievePaymentRequest;
+use Rasuvaeff\Payments\RetrieveRefundRequest;
+use Rasuvaeff\Payments\SandboxCapability;
+use Rasuvaeff\Payments\ThreeDsCapability;
 use Rasuvaeff\Payments\TransportInterface;
-use Rasuvaeff\PaymentsContracts\CancelGatewayInterface;
-use Rasuvaeff\PaymentsContracts\CapabilitySet;
-use Rasuvaeff\PaymentsContracts\CaptureGatewayInterface;
-use Rasuvaeff\PaymentsContracts\CapturePaymentRequest;
-use Rasuvaeff\PaymentsContracts\ConfirmationMethod;
-use Rasuvaeff\PaymentsContracts\CreatePaymentRequest;
-use Rasuvaeff\PaymentsContracts\CreateRefundRequest;
-use Rasuvaeff\PaymentsContracts\PartialRefundCapability;
-use Rasuvaeff\PaymentsContracts\PaymentAttempt;
-use Rasuvaeff\PaymentsContracts\PaymentGatewayInterface;
-use Rasuvaeff\PaymentsContracts\PaymentOperationRequest;
-use Rasuvaeff\PaymentsContracts\PaymentProvider;
-use Rasuvaeff\PaymentsContracts\PaymentReference;
-use Rasuvaeff\PaymentsContracts\ProviderRequestInfo;
-use Rasuvaeff\PaymentsContracts\RefundAttempt;
-use Rasuvaeff\PaymentsContracts\RefundGatewayInterface;
-use Rasuvaeff\PaymentsContracts\RefundReference;
-use Rasuvaeff\PaymentsContracts\RetrievePaymentRequest;
-use Rasuvaeff\PaymentsContracts\RetrieveRefundRequest;
-use Rasuvaeff\PaymentsContracts\SandboxCapability;
-use Rasuvaeff\PaymentsContracts\ThreeDsCapability;
-use Rasuvaeff\PaymentsContracts\WebhookCapability;
+use Rasuvaeff\Payments\WebhookCapability;
 use Rasuvaeff\PaymentsStripe\Internal\StripeProvider;
 use Rasuvaeff\PaymentsStripe\Internal\StripeResponseMapper;
 use Rasuvaeff\PaymentsStripe\Internal\StripeVocabulary;
@@ -101,7 +101,7 @@ final readonly class StripeGateway implements
 
         $customer = $request->customer;
 
-        if ($customer instanceof \Rasuvaeff\PaymentsContracts\CustomerReference && $customer->providerId !== null) {
+        if ($customer instanceof \Rasuvaeff\Payments\CustomerReference && $customer->providerId !== null) {
             $customerId = $customer->providerId;
             $this->assertCustomerId(id: $customerId);
             $data['customer'] = $customerId;
@@ -148,7 +148,7 @@ final readonly class StripeGateway implements
         $this->assertPaymentReference(reference: $request->payment);
         $data = [];
 
-        if ($request->amount instanceof \Rasuvaeff\PaymentsContracts\Money) {
+        if ($request->amount instanceof \Rasuvaeff\Payments\Money) {
             $data['amount_to_capture'] = $request->amount->minorUnits;
         }
 
@@ -189,11 +189,11 @@ final readonly class StripeGateway implements
         $this->assertPaymentReference(reference: $request->payment);
         $data = [StripeVocabulary::PAYMENT_INTENT => $request->payment->id];
 
-        if ($request->amount instanceof \Rasuvaeff\PaymentsContracts\Money) {
+        if ($request->amount instanceof \Rasuvaeff\Payments\Money) {
             $data['amount'] = $request->amount->minorUnits;
         }
 
-        if ($request->reason instanceof \Rasuvaeff\PaymentsContracts\RefundReason) {
+        if ($request->reason instanceof \Rasuvaeff\Payments\RefundReason) {
             $this->assertRefundReason(reason: $request->reason->value);
             $data['reason'] = $request->reason->value;
         }

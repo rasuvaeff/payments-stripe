@@ -18,7 +18,7 @@ final class StripeWebhookPayload
     public static function decode(WebhookInput $input): array
     {
         try {
-            $payload = json_decode($input->rawBody, true, 512, JSON_THROW_ON_ERROR);
+            $payload = json_decode($input->rawBody, associative: true, depth: 512, flags: JSON_THROW_ON_ERROR);
         } catch (\JsonException $exception) {
             throw new MalformedResponseException('Stripe webhook body is not valid JSON', previous: $exception);
         }

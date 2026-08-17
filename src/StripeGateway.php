@@ -12,7 +12,9 @@ use Rasuvaeff\Payments\CapturePaymentRequest;
 use Rasuvaeff\Payments\ConfirmationMethod;
 use Rasuvaeff\Payments\CreatePaymentRequest;
 use Rasuvaeff\Payments\CreateRefundRequest;
+use Rasuvaeff\Payments\CustomerReference;
 use Rasuvaeff\Payments\JsonResponseDecoder;
+use Rasuvaeff\Payments\Money;
 use Rasuvaeff\Payments\PartialRefundCapability;
 use Rasuvaeff\Payments\PaymentAttempt;
 use Rasuvaeff\Payments\PaymentGatewayInterface;
@@ -22,6 +24,7 @@ use Rasuvaeff\Payments\PaymentReference;
 use Rasuvaeff\Payments\ProviderRequestInfo;
 use Rasuvaeff\Payments\RefundAttempt;
 use Rasuvaeff\Payments\RefundGatewayInterface;
+use Rasuvaeff\Payments\RefundReason;
 use Rasuvaeff\Payments\RefundReference;
 use Rasuvaeff\Payments\RequestBuilderInterface;
 use Rasuvaeff\Payments\RetrievePaymentRequest;
@@ -101,7 +104,7 @@ final readonly class StripeGateway implements
 
         $customer = $request->customer;
 
-        if ($customer instanceof \Rasuvaeff\Payments\CustomerReference && $customer->providerId !== null) {
+        if ($customer instanceof CustomerReference && $customer->providerId !== null) {
             $customerId = $customer->providerId;
             $this->assertCustomerId(id: $customerId);
             $data['customer'] = $customerId;
@@ -148,7 +151,7 @@ final readonly class StripeGateway implements
         $this->assertPaymentReference(reference: $request->payment);
         $data = [];
 
-        if ($request->amount instanceof \Rasuvaeff\Payments\Money) {
+        if ($request->amount instanceof Money) {
             $data['amount_to_capture'] = $request->amount->minorUnits;
         }
 
@@ -189,11 +192,11 @@ final readonly class StripeGateway implements
         $this->assertPaymentReference(reference: $request->payment);
         $data = [StripeVocabulary::PAYMENT_INTENT => $request->payment->id];
 
-        if ($request->amount instanceof \Rasuvaeff\Payments\Money) {
+        if ($request->amount instanceof Money) {
             $data['amount'] = $request->amount->minorUnits;
         }
 
-        if ($request->reason instanceof \Rasuvaeff\Payments\RefundReason) {
+        if ($request->reason instanceof RefundReason) {
             $this->assertRefundReason(reason: $request->reason->value);
             $data['reason'] = $request->reason->value;
         }
@@ -300,7 +303,7 @@ final readonly class StripeGateway implements
     private function assertPaymentReference(PaymentReference $reference): void
     {
         if (
-            $reference->provider != StripeProvider::get()
+            $reference->provider->value !== StripeProvider::get()->value
             || ($reference->kind !== null && $reference->kind !== StripeVocabulary::PAYMENT_INTENT)
             || preg_match('/^' . preg_quote(StripeVocabulary::PAYMENT_INTENT_ID_PREFIX, '/') . '[A-Za-z0-9]+\z/', $reference->id) !== 1
         ) {
@@ -311,7 +314,7 @@ final readonly class StripeGateway implements
     private function assertRefundReference(RefundReference $reference): void
     {
         if (
-            $reference->provider != StripeProvider::get()
+            $reference->provider->value !== StripeProvider::get()->value
             || ($reference->kind !== null && $reference->kind !== StripeVocabulary::REFUND)
             || preg_match('/^' . preg_quote(StripeVocabulary::REFUND_ID_PREFIX, '/') . '[A-Za-z0-9]+\z/', $reference->id) !== 1
         ) {
@@ -328,7 +331,7 @@ final readonly class StripeGateway implements
 
     private function assertRefundReason(string $reason): void
     {
-        if (!in_array($reason, self::REFUND_REASONS, true)) {
+        if (!in_array($reason, self::REFUND_REASONS, strict: true)) {
             throw new \InvalidArgumentException('Unsupported Stripe refund reason "' . $reason . '"');
         }
     }

@@ -185,7 +185,7 @@ final readonly class StripeResponseMapper
         return new PaymentFailure(
             code: $code,
             message: $message,
-            retryable: in_array($type, ['api_error', 'rate_limit_error'], true),
+            retryable: in_array($type, ['api_error', 'rate_limit_error'], strict: true),
             details: $details,
         );
     }

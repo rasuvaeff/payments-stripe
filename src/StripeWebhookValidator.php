@@ -50,7 +50,7 @@ final readonly class StripeWebhookValidator implements WebhookValidatorInterface
     #[\Override]
     public function validate(WebhookInput $input): ValidWebhook|InvalidWebhook
     {
-        if ($input->provider != StripeProvider::get()) {
+        if ($input->provider->value !== StripeProvider::get()->value) {
             return new InvalidWebhook(reason: 'Webhook provider is not Stripe');
         }
 

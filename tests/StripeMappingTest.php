@@ -7,8 +7,7 @@ namespace Rasuvaeff\PaymentsStripe\Tests;
 use Rasuvaeff\Payments\PaymentState;
 use Rasuvaeff\Payments\RefundState;
 use Rasuvaeff\PaymentsStripe\Internal\StripeResponseMapper;
-use Rasuvaeff\PropertyTesting\ArbitraryInterface;
-use Rasuvaeff\PropertyTesting\Gen;
+use Rasuvaeff\PropertyTesting\Classify;
 use Rasuvaeff\PropertyTesting\Property;
 use Testo\Assert;
 use Testo\Codecov\Covers;
@@ -54,18 +53,22 @@ final class StripeMappingTest
         yield 'future' => ['requires_action', RefundState::Pending];
     }
 
-    #[Property(runs: 200)]
+    #[Property(runs: 200, auto: true)]
     public function unknownStatusesAlwaysMapToPending(string $noise): void
     {
         $status = 'unknown_' . $noise;
+
+        Classify::when($noise === '', 'empty noise');
 
         Assert::same(StripeResponseMapper::paymentState(status: $status), PaymentState::Pending);
         Assert::same(StripeResponseMapper::refundState(status: $status), RefundState::Pending);
     }
 
-    /** @return array<string, ArbitraryInterface> */
-    public static function unknownStatusesAlwaysMapToPendingGenerators(): array
+    /** @return iterable<string, array{string}> */
+    public static function unknownStatusesAlwaysMapToPendingExamples(): iterable
     {
-        return ['noise' => Gen::stringAscii()];
+        yield 'empty noise' => [''];
+        yield 'near-known payment status' => ['succeeded_'];
+        yield 'numeric noise' => ['123'];
     }
 }

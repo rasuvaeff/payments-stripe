@@ -30,7 +30,7 @@ final readonly class StripeWebhookPayloadMapper implements WebhookPayloadMapperI
     #[\Override]
     public function map(WebhookInput $input, ProviderEventType $type): ObservedPaymentEvent
     {
-        if ($type->provider != StripeProvider::get()) {
+        if ($type->provider->value !== StripeProvider::get()->value) {
             throw new \InvalidArgumentException('Stripe webhook mapper requires the stripe provider');
         }
 

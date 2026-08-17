@@ -18,8 +18,7 @@ use Rasuvaeff\PaymentsStripe\StripeWebhookEventTypeExtractor;
 use Rasuvaeff\PaymentsStripe\StripeWebhookPayloadMapper;
 use Rasuvaeff\PaymentsStripe\StripeWebhookSecret;
 use Rasuvaeff\PaymentsStripe\StripeWebhookValidator;
-use Rasuvaeff\PropertyTesting\ArbitraryInterface;
-use Rasuvaeff\PropertyTesting\Gen;
+use Rasuvaeff\PropertyTesting\Classify;
 use Rasuvaeff\PropertyTesting\Property;
 use Testo\Assert;
 use Testo\Codecov\Covers;
@@ -147,11 +146,13 @@ final class StripeWebhookTest
         yield 'invalid v1 grammar' => [self::NOW, 'not-hex'];
     }
 
-    #[Property(runs: 150)]
+    #[Property(runs: 150, auto: true)]
     public function changingSignedBodyInvalidatesSignature(string $suffix): void
     {
         $body = Fixture::read(name: 'webhook-payment-intent-succeeded');
         $changed = $body . ($suffix !== '' ? $suffix : 'x');
+        Classify::cover($suffix !== '', 'non-empty suffix', 5);
+        Classify::when($suffix === '', 'empty suffix (fallback)');
         $result = $this->validator()->validate(input: $this->input(
             body: $changed,
             signature: 't=' . self::NOW . ',v1=' . $this->signature(body: $body),
@@ -160,10 +161,11 @@ final class StripeWebhookTest
         Assert::instanceOf($result, InvalidWebhook::class);
     }
 
-    /** @return array<string, ArbitraryInterface> */
-    public static function changingSignedBodyInvalidatesSignatureGenerators(): array
+    /** @return iterable<string, array{string}> */
+    public static function changingSignedBodyInvalidatesSignatureExamples(): iterable
     {
-        return ['suffix' => Gen::stringAscii()];
+        yield 'empty suffix' => [''];
+        yield 'single whitespace byte' => [" "];
     }
 
     public function extractsRecognizesAndMapsPaymentEvent(): void

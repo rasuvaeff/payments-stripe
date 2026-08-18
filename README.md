@@ -34,7 +34,7 @@ passed in memory and must come from application secret storage:
 
 ```php
 use Rasuvaeff\Payments\FormRequestBuilder;
-use Rasuvaeff\Payments\JsonResponseDecoder;
+use Rasuvaeff\Payments\ResponseDecoderInterface;
 use Rasuvaeff\PaymentsStripe\StripeCredentials;
 use Rasuvaeff\PaymentsStripe\StripeGateway;
 
@@ -45,14 +45,29 @@ $gateway = new StripeGateway(
         requestFactory: $requestFactory,
         streamFactory: $streamFactory,
     ),
-    responseDecoder: new JsonResponseDecoder(),
+    responseDecoder: $responseDecoder,
     clock: $clock,
 );
 ```
 
 `$transport` implements `Rasuvaeff\Payments\TransportInterface`; use
-`Psr18Transport` to adapt a PSR-18 client. `$clock` implements
-`Psr\Clock\ClockInterface`.
+`Psr18Transport` to adapt a PSR-18 client. `$responseDecoder` implements
+`Rasuvaeff\Payments\ResponseDecoderInterface` — usually
+`JsonResponseDecoder`, but the interface keeps a decorating decoder (logging,
+metrics) possible. `$clock` implements `Psr\Clock\ClockInterface`.
+
+Or take the default composition from PSR implementations in one call:
+
+```php
+use Rasuvaeff\PaymentsStripe\StripeGatewayFactory;
+
+$gateway = StripeGatewayFactory::create(
+    credentials: new StripeCredentials(secretKey: $_ENV['STRIPE_SECRET_KEY']),
+    client: $psr18Client,
+    requestFactory: $psr17Factory,   // implements both request and stream factories
+    clock: $clock,
+);
+```
 
 Create a PaymentIntent using integer minor units and Stripe references:
 
@@ -73,6 +88,27 @@ $attempt = $gateway->createPayment(request: new CreatePaymentRequest(
 The gateway implements `PaymentGatewayInterface`, `CaptureGatewayInterface`,
 `CancelGatewayInterface`, and `RefundGatewayInterface`. It does not implement
 confirmation: confirmation mode is selected when creating the PaymentIntent.
+
+### Client-side confirmation
+
+When a PaymentIntent still needs the customer (`Pending` with no more
+specific provider action), the attempt carries a
+`ConfirmOnClient` next action with the intent's `client_secret`. Stripe
+designed this value for the customer's browser: `stripe.js`/Elements needs it
+to confirm the payment. Hand it to the frontend, never to logs, persistence
+or webhook payloads:
+
+```php
+use Rasuvaeff\PaymentsStripe\ConfirmOnClient;
+
+if ($attempt->nextAction instanceof ConfirmOnClient) {
+    echo json_encode(['client_secret' => $attempt->nextAction->clientSecret]);
+}
+```
+
+A more specific action (`RedirectToUrl`, `UseSdk`) always wins over
+`ConfirmOnClient`; terminal states (`Succeeded`, `Failed`, `Canceled`) never
+expose one.
 
 | Stripe status | Payment state |
 |---|---|
@@ -118,9 +154,27 @@ tolerance. Supported mappings are `payment_intent.*` and `refund.*`. Other
 syntactically valid Stripe event names are recognized and reported as
 unsupported, so they can be acknowledged deliberately by the application.
 
+Or assemble the same pipeline in one call, providing only the durable
+boundary (event store and acceptance mode), which stays application-owned:
+
+```php
+use Rasuvaeff\Payments\QueuedWebhookEventAcceptance;
+use Rasuvaeff\PaymentsStripe\StripeWebhookProcessorFactory;
+
+$processor = StripeWebhookProcessorFactory::create(
+    secret: new StripeWebhookSecret(value: $_ENV['STRIPE_WEBHOOK_SECRET']),
+    clock: $clock,
+    eventStore: $eventStore,
+    eventAcceptance: new QueuedWebhookEventAcceptance(queue: $queue),
+);
+```
+
 ## Security
 
 - Load `sk_*` and `whsec_*` values from secret storage; never log or serialize them.
+- The PaymentIntent `client_secret` is safe for the customer's browser and
+  nowhere else: pass it to the frontend through `ConfirmOnClient`, but keep it
+  out of logs, persistence and webhook payloads.
 - Verify the exact raw webhook body before parsing or persistence.
 - Enforce HTTP body-size limits before constructing `WebhookInput`.
 - Use a stable, unique idempotency key for every provider-side operation.

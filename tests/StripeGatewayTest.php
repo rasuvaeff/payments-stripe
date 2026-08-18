@@ -31,6 +31,7 @@ use Rasuvaeff\Payments\RetrieveRefundRequest;
 use Rasuvaeff\Payments\SandboxCapability;
 use Rasuvaeff\Payments\ThreeDsCapability;
 use Rasuvaeff\Payments\WebhookCapability;
+use Rasuvaeff\PaymentsStripe\ConfirmOnClient;
 use Rasuvaeff\PaymentsStripe\StripeCredentials;
 use Rasuvaeff\PaymentsStripe\StripeGateway;
 use Rasuvaeff\PaymentsStripe\StripeGatewayConfig;
@@ -108,6 +109,66 @@ final class StripeGatewayTest
             'parameter' => 'payment_method',
             'decline_code' => 'generic_decline',
         ]);
+    }
+
+    public function exposesTheClientSecretWhenClientConfirmationRemains(): void
+    {
+        $transport = $this->transport('payment-intent-requires-confirmation');
+        $gateway = $this->gateway(transport: $transport);
+        $attempt = $gateway->createPayment(request: new CreatePaymentRequest(
+            operationId: new OperationId(value: 'op_manual_confirmation'),
+            amount: new Money(minorUnits: 2599, currency: 'USD'),
+            paymentMethod: new PaymentMethodReference(id: 'pm_fixture'),
+            confirmationMethod: ConfirmationMethod::Manual,
+        ));
+
+        Assert::same($attempt->state, PaymentState::Pending);
+        Assert::instanceOf($attempt->nextAction, ConfirmOnClient::class);
+        Assert::same($attempt->nextAction->clientSecret, 'pi_fixtureConfirmation_secret_test');
+        Assert::same($attempt->nextAction->type(), 'confirm_on_client');
+    }
+
+    public function prefersASpecificNextActionOverTheClientSecret(): void
+    {
+        $body = str_replace(
+            '"next_action"',
+            '"client_secret":"pi_fixtureAction_secret_test","next_action"',
+            Fixture::read(name: 'payment-intent-requires-action'),
+        );
+        $transport = new QueueTransport(new Response(status: 200, body: $body));
+        $gateway = $this->gateway(transport: $transport);
+        $attempt = $gateway->createPayment(request: $this->createRequest(operation: 'op_action_with_secret'));
+
+        Assert::instanceOf($attempt->nextAction, RedirectToUrl::class);
+        Assert::same($attempt->nextAction->url, 'https://hooks.stripe.test/redirect/fixture');
+    }
+
+    public function doesNotExposeTheClientSecretAfterTerminalStates(): void
+    {
+        $body = str_replace(
+            '"next_action"',
+            '"client_secret":"pi_fixtureSucceeded_secret_test","next_action"',
+            Fixture::read(name: 'payment-intent-succeeded'),
+        );
+        $transport = new QueueTransport(new Response(status: 200, body: $body));
+        $gateway = $this->gateway(transport: $transport);
+        $attempt = $gateway->createPayment(request: $this->createRequest(operation: 'op_succeeded_with_secret'));
+
+        Assert::same($attempt->state, PaymentState::Succeeded);
+        Assert::null($attempt->nextAction);
+    }
+
+    public function omitsTheClientSecretActionWhenThePayloadCarriesNone(): void
+    {
+        $payload = json_decode(Fixture::read(name: 'payment-intent-requires-confirmation'));
+        \assert($payload instanceof \stdClass);
+        unset($payload->client_secret);
+        $transport = new QueueTransport(new Response(status: 200, body: json_encode($payload)));
+        $gateway = $this->gateway(transport: $transport);
+        $attempt = $gateway->createPayment(request: $this->createRequest(operation: 'op_pending_without_secret'));
+
+        Assert::same($attempt->state, PaymentState::Pending);
+        Assert::null($attempt->nextAction);
     }
 
     public function createsPartialRefundWithContract(): void

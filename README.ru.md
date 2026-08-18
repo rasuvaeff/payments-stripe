@@ -34,7 +34,7 @@ Gateway собирается с form request builder. Stripe API credentials п�
 
 ```php
 use Rasuvaeff\Payments\FormRequestBuilder;
-use Rasuvaeff\Payments\JsonResponseDecoder;
+use Rasuvaeff\Payments\ResponseDecoderInterface;
 use Rasuvaeff\PaymentsStripe\StripeCredentials;
 use Rasuvaeff\PaymentsStripe\StripeGateway;
 
@@ -45,14 +45,29 @@ $gateway = new StripeGateway(
         requestFactory: $requestFactory,
         streamFactory: $streamFactory,
     ),
-    responseDecoder: new JsonResponseDecoder(),
+    responseDecoder: $responseDecoder,
     clock: $clock,
 );
 ```
 
 `$transport` реализует `Rasuvaeff\Payments\TransportInterface`; PSR-18 клиент
-подключается через `Psr18Transport`. `$clock` реализует
-`Psr\Clock\ClockInterface`.
+подключается через `Psr18Transport`. `$responseDecoder` реализует
+`Rasuvaeff\Payments\ResponseDecoderInterface` — обычно `JsonResponseDecoder`,
+но интерфейс оставляет возможность декоратора (логирование, метрики).
+`$clock` реализует `Psr\Clock\ClockInterface`.
+
+Или возьмите композицию по умолчанию из PSR-реализаций одним вызовом:
+
+```php
+use Rasuvaeff\PaymentsStripe\StripeGatewayFactory;
+
+$gateway = StripeGatewayFactory::create(
+    credentials: new StripeCredentials(secretKey: $_ENV['STRIPE_SECRET_KEY']),
+    client: $psr18Client,
+    requestFactory: $psr17Factory,   // реализует обе фабрики — request и stream
+    clock: $clock,
+);
+```
 
 Создание PaymentIntent с целым количеством minor units и Stripe references:
 
@@ -73,6 +88,27 @@ $attempt = $gateway->createPayment(request: new CreatePaymentRequest(
 Gateway реализует `PaymentGatewayInterface`, `CaptureGatewayInterface`,
 `CancelGatewayInterface` и `RefundGatewayInterface`. Отдельный confirm-интерфейс
 не реализован: режим подтверждения выбирается при создании PaymentIntent.
+
+### Подтверждение на клиенте
+
+Если PaymentIntent ещё ждёт покупателя (`Pending` без более конкретного
+действия провайдера), попытка несёт next action `ConfirmOnClient` с
+`client_secret` интента. Stripe спроектировал это значение для браузера
+покупателя: `stripe.js`/Elements нужен он, чтобы подтвердить платёж.
+Передавайте его фронтенду — но никогда в логи, персистенцию или
+вебхук-пейлоады:
+
+```php
+use Rasuvaeff\PaymentsStripe\ConfirmOnClient;
+
+if ($attempt->nextAction instanceof ConfirmOnClient) {
+    echo json_encode(['client_secret' => $attempt->nextAction->clientSecret]);
+}
+```
+
+Более конкретное действие (`RedirectToUrl`, `UseSdk`) всегда побеждает
+`ConfirmOnClient`; терминальные состояния (`Succeeded`, `Failed`, `Canceled`)
+его никогда не показывают.
 
 | Статус Stripe | Состояние платежа |
 |---|---|
@@ -118,9 +154,27 @@ $mapper = new StripeWebhookPayloadMapper();
 синтаксически корректные события Stripe распознаются и возвращаются как
 unsupported, чтобы приложение могло осознанно подтвердить их получение.
 
+Или соберите тот же пайплайн одним вызовом, передав только durable-границу
+(event store и режим подтверждения), которая остаётся на стороне приложения:
+
+```php
+use Rasuvaeff\Payments\QueuedWebhookEventAcceptance;
+use Rasuvaeff\PaymentsStripe\StripeWebhookProcessorFactory;
+
+$processor = StripeWebhookProcessorFactory::create(
+    secret: new StripeWebhookSecret(value: $_ENV['STRIPE_WEBHOOK_SECRET']),
+    clock: $clock,
+    eventStore: $eventStore,
+    eventAcceptance: new QueuedWebhookEventAcceptance(queue: $queue),
+);
+```
+
 ## Безопасность
 
 - Получайте `sk_*` и `whsec_*` из хранилища секретов; не логируйте и не сериализуйте их.
+- `client_secret` PaymentIntent безопасен только для браузера покупателя и
+  нигде больше: передавайте его на фронтенд через `ConfirmOnClient`, но не
+  пускайте в логи, персистенцию и вебхук-пейлоады.
 - Проверяйте точное сырое тело вебхука до разбора и сохранения.
 - Ограничивайте размер HTTP body до создания `WebhookInput`.
 - Используйте стабильный уникальный idempotency key для каждой операции провайдера.

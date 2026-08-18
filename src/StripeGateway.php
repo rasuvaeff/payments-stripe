@@ -13,7 +13,6 @@ use Rasuvaeff\Payments\ConfirmationMethod;
 use Rasuvaeff\Payments\CreatePaymentRequest;
 use Rasuvaeff\Payments\CreateRefundRequest;
 use Rasuvaeff\Payments\CustomerReference;
-use Rasuvaeff\Payments\JsonResponseDecoder;
 use Rasuvaeff\Payments\Money;
 use Rasuvaeff\Payments\PartialRefundCapability;
 use Rasuvaeff\Payments\PaymentAttempt;
@@ -27,6 +26,7 @@ use Rasuvaeff\Payments\RefundGatewayInterface;
 use Rasuvaeff\Payments\RefundReason;
 use Rasuvaeff\Payments\RefundReference;
 use Rasuvaeff\Payments\RequestBuilderInterface;
+use Rasuvaeff\Payments\ResponseDecoderInterface;
 use Rasuvaeff\Payments\RetrievePaymentRequest;
 use Rasuvaeff\Payments\RetrieveRefundRequest;
 use Rasuvaeff\Payments\SandboxCapability;
@@ -59,7 +59,7 @@ final readonly class StripeGateway implements
         private StripeCredentials $credentials,
         private TransportInterface $transport,
         private RequestBuilderInterface $requestBuilder,
-        private JsonResponseDecoder $responseDecoder,
+        private ResponseDecoderInterface $responseDecoder,
         private ClockInterface $clock,
         ?StripeGatewayConfig $config = null,
     ) {

@@ -1,0 +1,11 @@
+{
+    "id": "pi_fixtureConfirmation",
+    "object": "payment_intent",
+    "amount": 2599,
+    "currency": "usd",
+    "created": 1785686400,
+    "status": "requires_confirmation",
+    "last_payment_error": null,
+    "next_action": null,
+    "client_secret": "pi_fixtureConfirmation_secret_test"
+}

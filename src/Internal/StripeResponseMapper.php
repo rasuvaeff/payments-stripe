@@ -19,6 +19,7 @@ use Rasuvaeff\Payments\RefundAttempt;
 use Rasuvaeff\Payments\RefundReference;
 use Rasuvaeff\Payments\RefundState;
 use Rasuvaeff\Payments\UseSdk;
+use Rasuvaeff\PaymentsStripe\ConfirmOnClient;
 
 /**
  * @internal
@@ -51,7 +52,7 @@ final readonly class StripeResponseMapper
             updatedAt: $updatedAt,
             requestInfo: $requestInfo,
             failure: $this->paymentFailure(payload: $payload, status: $status),
-            nextAction: $this->nextAction(payload: $payload),
+            nextAction: $this->nextAction(payload: $payload, state: self::paymentState(status: $status)),
         );
     }
 
@@ -207,14 +208,29 @@ final readonly class StripeResponseMapper
     /**
      * @param array<string, mixed> $payload
      */
-    private function nextAction(array $payload): ?NextAction
+    private function nextAction(array $payload, PaymentState $state): ?NextAction
     {
         $nextAction = StripePayload::nullableObject(payload: $payload, key: 'next_action');
 
-        if ($nextAction === null) {
+        if ($nextAction !== null) {
+            return $this->specificAction(nextAction: $nextAction);
+        }
+
+        if ($state !== PaymentState::Pending && $state !== PaymentState::RequiresAction) {
             return null;
         }
 
+        $clientSecret = StripePayload::nullableString(payload: $payload, key: 'client_secret');
+
+        return $clientSecret !== null ? new ConfirmOnClient(clientSecret: $clientSecret) : null;
+    }
+
+    /**
+     * @param array<string, mixed> $nextAction
+     * @return RedirectToUrl|UseSdk
+     */
+    private function specificAction(array $nextAction): NextAction
+    {
         $type = StripePayload::string(payload: $nextAction, key: 'type');
         $details = StripePayload::nullableObject(payload: $nextAction, key: $type) ?? [];
 

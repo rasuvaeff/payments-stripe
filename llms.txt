@@ -4,8 +4,8 @@
 
 `composer require rasuvaeff/payments-stripe`
 
-Requires PHP 8.3-8.5, `ext-filter`, `rasuvaeff/payments`, PSR-17 factories,
-a payments `TransportInterface`, and a PSR-20 clock.
+Requires PHP 8.3-8.5, `ext-filter`, `rasuvaeff/payments`, PSR-18/PSR-17
+(only via factories), and a PSR-20 clock.
 
 ## Rules
 
@@ -17,6 +17,8 @@ a payments `TransportInterface`, and a PSR-20 clock.
 - Validate the exact raw webhook bytes. Default timestamp tolerance is 300s.
 - Never persist raw webhook data or client secrets. Re-fetch Stripe state before
   applying a webhook observation.
+- `client_secret` goes ONLY to the customer's browser via `ConfirmOnClient`;
+  never to logs, persistence or webhook payloads.
 
 ## API
 
@@ -31,7 +33,31 @@ endpoint and pinned API version.
 - `CancelGatewayInterface::cancelPayment`
 - `RefundGatewayInterface::createRefund/retrieveRefund`
 
-Webhook components:
+`ConfirmOnClient` (a `NextAction`) exposes `->clientSecret` when the intent
+still needs the customer and no more specific action applies; more specific
+actions (`RedirectToUrl`, `UseSdk`) win, terminal states never expose one.
+
+Factories assemble the default composition from PSR implementations:
+
+```php
+$gateway = StripeGatewayFactory::create(
+    credentials: new StripeCredentials(secretKey: $_ENV['STRIPE_SECRET_KEY']),
+    client: $psr18Client,
+    requestFactory: $psr17Factory, // request+stream factory in one
+    clock: $clock,
+    config: $optionalStripeGatewayConfig,
+);
+
+$processor = StripeWebhookProcessorFactory::create(
+    secret: new StripeWebhookSecret(value: $_ENV['STRIPE_WEBHOOK_SECRET']),
+    clock: $clock,
+    eventStore: $eventStore,                    // application-owned
+    eventAcceptance: $acceptance,               // Queued...|Synchronous...
+    toleranceSeconds: 300,
+);
+```
+
+Webhook components (for manual composition):
 
 - `StripeWebhookSecret`
 - `StripeWebhookValidator`
@@ -47,7 +73,7 @@ $gateway = new StripeGateway(
         requestFactory: $requestFactory,
         streamFactory: $streamFactory,
     ),
-    responseDecoder: new JsonResponseDecoder(),
+    responseDecoder: $responseDecoder, // ResponseDecoderInterface
     clock: $clock,
 );
 

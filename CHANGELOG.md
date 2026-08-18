@@ -7,8 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- `ConfirmOnClient` next action: exposes the PaymentIntent `client_secret`
+  (the value Stripe designed for the customer's browser) when the intent still
+  needs the customer and no more specific provider action applies. More
+  specific actions (`RedirectToUrl`, `UseSdk`) win; terminal states never
+  expose one. Fixture `payment-intent-requires-confirmation.json`.
+- `StripeGatewayFactory::create()` — the default gateway composition (PSR-18
+  transport, form request builder, JSON decoder) from PSR implementations.
+- `StripeWebhookProcessorFactory::create()` — the Stripe webhook pipeline in
+  one call; the event store and acceptance mode stay application-owned.
+
 ### Changed
 
+- `StripeGateway` accepts any `ResponseDecoderInterface` instead of the
+  concrete `JsonResponseDecoder`, so decorating decoders are possible.
+- Provider comparisons now compare `PaymentProvider::value` strings instead of
+  relying on PHP's loose object `!=`, which a strict-comparison rector rule
+  would silently turn into an instance check.
 - `StripeWebhookValidator::validate()` returns `ValidWebhook`/`InvalidWebhook`
   instead of the removed `WebhookValidationResult` factories.
 - Mutation gate raised to `minMsi: 100`. Newly covered: exact rejection reasons
@@ -20,9 +37,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `StripeGatewayConfig::$apiBaseUri` and `$apiVersion` export
   `non-empty-string`; the validated tolerance is `int<0, 86400>` and parsed
   signatures are a `list<non-empty-string>`.
-- Provider comparisons now compare `PaymentProvider::value` strings instead of
-  relying on PHP's loose object `!=`, which a strict-comparison rector rule
-  would silently turn into an instance check.
 - Property tests migrated from the frozen `rasuvaeff/property-testing` 2.x to
   `rasuvaeff/property-testing-testo` and now use signature-derived generators
   (`auto`), named example tuples and `Classify::cover()` distribution gates;

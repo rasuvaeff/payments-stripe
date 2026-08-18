@@ -35,6 +35,7 @@ final readonly class StripeWebhookPayloadMapper implements WebhookPayloadMapperI
         }
 
         $payload = StripeWebhookPayload::decode(input: $input);
+        $this->assertOwnAccount(payload: $payload);
         $eventId = StripePayload::string(payload: $payload, key: 'id');
         $this->assertId(id: $eventId, prefix: StripeVocabulary::EVENT_ID_PREFIX, name: 'Stripe event id');
         $payloadType = StripePayload::string(payload: $payload, key: 'type');
@@ -142,6 +143,31 @@ final readonly class StripeWebhookPayloadMapper implements WebhookPayloadMapperI
         }
 
         throw new MalformedResponseException('Stripe refund webhook must reference a PaymentIntent');
+    }
+
+    /**
+     * Rejects events that belong to a connected account.
+     *
+     * A Connect platform receives its connected accounts' events on the same
+     * endpoint, signed with the same secret; only the event's `account` field
+     * separates them. This package models one merchant account, so an event
+     * carrying `account` is not ours: mapping it would attach a foreign
+     * account's payment to this merchant's order.
+     *
+     * The verdict is a property of the event and will not change on redelivery,
+     * so it is reported as unsupported — acknowledged, never retried.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function assertOwnAccount(array $payload): void
+    {
+        $account = $payload['account'] ?? null;
+
+        if ($account !== null) {
+            throw new UnsupportedWebhookEventException(
+                'Stripe webhook belongs to a connected account; Stripe Connect is not supported',
+            );
+        }
     }
 
     /**

@@ -318,6 +318,36 @@ final class StripeWebhookTest
         );
     }
 
+    /**
+     * A Connect platform receives its connected accounts' events on the same
+     * endpoint, signed with the same secret; only `account` tells them apart.
+     * Mapping one would attach a foreign account's payment to this merchant's
+     * order, so it is refused — and refused terminally, because redelivery
+     * would carry the same field.
+     */
+    public function refusesEventsBelongingToAConnectedAccount(): void
+    {
+        $body = '{"id":"evt_connect","created":1785686402,"account":"acct_other","type":"payment_intent.succeeded",'
+            . '"data":{"object":{"id":"pi_other","status":"succeeded","amount":2599,"currency":"usd"}}}';
+
+        Expect::exception(UnsupportedWebhookEventException::class)
+            ->withMessage('Stripe webhook belongs to a connected account; Stripe Connect is not supported');
+        (new StripeWebhookPayloadMapper())->map(
+            input: $this->input(body: $body),
+            type: new ProviderEventType(provider: $this->provider(), name: 'payment_intent.succeeded'),
+        );
+    }
+
+    public function mapsOwnAccountEventsWhenTheAccountFieldIsAbsent(): void
+    {
+        $event = (new StripeWebhookPayloadMapper())->map(
+            input: $this->input(body: Fixture::read(name: 'webhook-payment-intent-succeeded')),
+            type: new ProviderEventType(provider: $this->provider(), name: 'payment_intent.succeeded'),
+        );
+
+        Assert::same($event->state, PaymentState::Succeeded);
+    }
+
     public function rejectsMismatchedOrMalformedEvents(): void
     {
         $input = $this->input(body: Fixture::read(name: 'webhook-payment-intent-succeeded'));

@@ -43,4 +43,32 @@ final readonly class StripeCredentials
     {
         return str_starts_with($this->secretKey, 'sk_test_');
     }
+
+    /**
+     * Keeps the secret out of `var_dump()`, debuggers and error-page dumpers.
+     *
+     * `#[\SensitiveParameter]` only redacts stack traces; it does nothing for a
+     * dump of the object itself, which is how a credential most often reaches a
+     * log or an error report.
+     *
+     * @return array<string, string>
+     */
+    public function __debugInfo(): array
+    {
+        return ['secretKey' => '[REDACTED]'];
+    }
+
+    public function __serialize(): array
+    {
+        throw new \LogicException('StripeCredentials must not be serialized');
+    }
+
+    /**
+     * @param array<array-key, mixed> $data
+     */
+    public function __unserialize(array $data): void
+    {
+        throw new \LogicException('StripeCredentials must not be unserialized');
+    }
+
 }

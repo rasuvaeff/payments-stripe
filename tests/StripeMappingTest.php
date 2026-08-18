@@ -31,7 +31,7 @@ final class StripeMappingTest
         yield 'processing' => ['processing', PaymentState::Processing];
         yield 'action' => ['requires_action', PaymentState::RequiresAction];
         yield 'capture' => ['requires_capture', PaymentState::RequiresCapture];
-        yield 'method' => ['requires_payment_method', PaymentState::Failed];
+        yield 'method' => ['requires_payment_method', PaymentState::RequiresPaymentMethod];
         yield 'success' => ['succeeded', PaymentState::Succeeded];
         yield 'confirmation' => ['requires_confirmation', PaymentState::Pending];
         yield 'unknown' => ['new_future_status', PaymentState::Pending];

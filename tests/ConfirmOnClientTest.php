@@ -35,4 +35,28 @@ final class ConfirmOnClientTest
         yield 'empty' => ['', 'Client secret must not be empty'];
         yield 'oversized' => [str_repeat('s', 513), 'Client secret must not exceed 512 bytes'];
     }
+
+    /**
+     * The client secret is meant for the customer's browser, not for a log
+     * line: it is scoped to one PaymentIntent but still confirms a payment.
+     */
+    public function keepsTheClientSecretOutOfDumpsAndSerialization(): void
+    {
+        $action = new ConfirmOnClient(clientSecret: 'pi_fixture_secret_test');
+
+        Assert::same($action->__debugInfo(), ['clientSecret' => '[REDACTED]']);
+        Assert::same($action->clientSecret, 'pi_fixture_secret_test');
+
+        Expect::exception(\LogicException::class);
+        serialize($action);
+    }
+
+    public function refusesToBeRestoredFromSerializedState(): void
+    {
+        $action = new ConfirmOnClient(clientSecret: 'pi_fixture_secret_test');
+
+        Expect::exception(\LogicException::class);
+        $action->__unserialize(['smuggled' => 'value']);
+    }
+
 }

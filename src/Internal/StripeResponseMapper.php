@@ -103,6 +103,16 @@ final readonly class StripeResponseMapper
         );
     }
 
+    /**
+     * `requires_payment_method` maps to {@see PaymentState::RequiresPaymentMethod},
+     * never to `Failed`. Stripe returns a declined intent to that status and
+     * the customer may pay it with another card, so the same intent can still
+     * reach `succeeded`; `Failed` is terminal and would model a recoverable
+     * decline as the end of the payment.
+     *
+     * Any unrecognised status maps to `Pending` — never to a terminal state,
+     * and never to `Succeeded`.
+     */
     public static function paymentState(string $status): PaymentState
     {
         return match ($status) {
@@ -110,7 +120,7 @@ final readonly class StripeResponseMapper
             StripeVocabulary::STATUS_PROCESSING => PaymentState::Processing,
             StripeVocabulary::STATUS_REQUIRES_ACTION => PaymentState::RequiresAction,
             StripeVocabulary::STATUS_REQUIRES_CAPTURE => PaymentState::RequiresCapture,
-            StripeVocabulary::STATUS_REQUIRES_PAYMENT_METHOD => PaymentState::Failed,
+            StripeVocabulary::STATUS_REQUIRES_PAYMENT_METHOD => PaymentState::RequiresPaymentMethod,
             StripeVocabulary::STATUS_SUCCEEDED => PaymentState::Succeeded,
             default => PaymentState::Pending,
         };
@@ -216,7 +226,11 @@ final readonly class StripeResponseMapper
             return $this->specificAction(nextAction: $nextAction);
         }
 
-        if ($state !== PaymentState::Pending && $state !== PaymentState::RequiresAction) {
+        if (
+            $state !== PaymentState::Pending
+            && $state !== PaymentState::RequiresAction
+            && $state !== PaymentState::RequiresPaymentMethod
+        ) {
             return null;
         }
 

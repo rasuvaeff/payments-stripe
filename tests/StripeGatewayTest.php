@@ -75,9 +75,9 @@ final class StripeGatewayTest
         Assert::same($form, [
             'amount' => '2599',
             'currency' => 'usd',
-            'payment_method' => 'pm_fixture',
             'capture_method' => 'manual',
             'confirmation_method' => 'automatic',
+            'payment_method' => 'pm_fixture',
             'confirm' => 'true',
             'customer' => 'cus_fixture',
             'description' => 'Fixture order',
@@ -102,7 +102,11 @@ final class StripeGatewayTest
         Assert::same($action->state, PaymentState::RequiresAction);
         Assert::instanceOf($action->nextAction, RedirectToUrl::class);
         Assert::same($action->nextAction->url, 'https://hooks.stripe.test/redirect/fixture');
-        Assert::same($failed->state, PaymentState::Failed);
+        // A declined card leaves the intent in `requires_payment_method`: the
+        // customer can pay it with another card, so the state stays recoverable
+        // and the decline travels in the failure alongside it.
+        Assert::same($failed->state, PaymentState::RequiresPaymentMethod);
+        Assert::true($failed->state->canTransitionTo(PaymentState::Succeeded));
         Assert::same($failed->failure?->code, 'card_declined');
         Assert::same($failed->failure?->details, [
             'type' => 'card_error',
@@ -126,6 +130,36 @@ final class StripeGatewayTest
         Assert::instanceOf($attempt->nextAction, ConfirmOnClient::class);
         Assert::same($attempt->nextAction->clientSecret, 'pi_fixtureConfirmation_secret_test');
         Assert::same($attempt->nextAction->type(), 'confirm_on_client');
+    }
+
+    /**
+     * The deferred flow: no payment method on the request, so Stripe is asked
+     * to enable automatic payment methods and to leave the intent unconfirmed.
+     * It parks in `requires_payment_method` — recoverable, not failed — and
+     * still hands back the client secret the Payment Element needs, which is
+     * the whole reason to create an intent this way.
+     */
+    public function createsADeferredIntentForClientSideMethodSelection(): void
+    {
+        $transport = $this->transport('payment-intent-deferred');
+        $gateway = $this->gateway(transport: $transport);
+        $attempt = $gateway->createPayment(request: new CreatePaymentRequest(
+            operationId: new OperationId(value: 'op_deferred'),
+            amount: new Money(minorUnits: 2599, currency: 'USD'),
+        ));
+        parse_str((string) $transport->requests[0]->getBody(), $form);
+
+        Assert::same($form, [
+            'amount' => '2599',
+            'currency' => 'usd',
+            'capture_method' => 'automatic',
+            'confirmation_method' => 'automatic',
+            'automatic_payment_methods' => ['enabled' => 'true'],
+            'confirm' => 'false',
+        ]);
+        Assert::same($attempt->state, PaymentState::RequiresPaymentMethod);
+        Assert::instanceOf($attempt->nextAction, ConfirmOnClient::class);
+        Assert::same($attempt->nextAction->clientSecret, 'pi_fixtureDeferred_secret_test');
     }
 
     public function prefersASpecificNextActionOverTheClientSecret(): void

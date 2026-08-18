@@ -108,4 +108,43 @@ final class StripeConfigurationTest
         yield 'query' => ['https://api.stripe.com?x=1'];
         yield 'fragment' => ['https://api.stripe.com#x'];
     }
+
+    /**
+     * `#[\SensitiveParameter]` only redacts stack traces. A dump of the object
+     * itself — `var_dump()`, an error-page dumper, a container dump — is how a
+     * credential most often reaches a log, so the value is hidden there too,
+     * and serializing it is refused outright rather than writing it to a cache
+     * or a session.
+     */
+    #[DataProvider('secretCarrierProvider')]
+    public function keepsSecretsOutOfDumpsAndSerialization(object $carrier, array $expectedDump): void
+    {
+        Assert::same($carrier->__debugInfo(), $expectedDump);
+
+        Expect::exception(\LogicException::class);
+        serialize($carrier);
+    }
+
+    #[DataProvider('secretCarrierProvider')]
+    public function refusesToBeRestoredFromSerializedState(object $carrier, array $expectedDump): void
+    {
+        Assert::true($expectedDump !== []);
+
+        Expect::exception(\LogicException::class);
+        $carrier->__unserialize(['smuggled' => 'value']);
+    }
+
+    /** @return iterable<string, array{object, array<string, string>}> */
+    public static function secretCarrierProvider(): iterable
+    {
+        yield 'api credentials' => [
+            new StripeCredentials(secretKey: 'sk_test_fixture'),
+            ['secretKey' => '[REDACTED]'],
+        ];
+        yield 'webhook secret' => [
+            new StripeWebhookSecret(value: 'whsec_fixture'),
+            ['value' => '[REDACTED]'],
+        ];
+    }
+
 }

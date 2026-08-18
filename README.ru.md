@@ -91,9 +91,9 @@ Gateway реализует `PaymentGatewayInterface`, `CaptureGatewayInterface`,
 
 ### Подтверждение на клиенте
 
-Если PaymentIntent ещё ждёт покупателя (`Pending` без более конкретного
-действия провайдера), попытка несёт next action `ConfirmOnClient` с
-`client_secret` интента. Stripe спроектировал это значение для браузера
+Если PaymentIntent ещё ждёт покупателя (`Pending`, `RequiresPaymentMethod` или
+`RequiresAction` — без более конкретного действия провайдера), попытка несёт
+next action `ConfirmOnClient` с `client_secret` интента. Stripe спроектировал это значение для браузера
 покупателя: `stripe.js`/Elements нужен он, чтобы подтвердить платёж.
 Передавайте его фронтенду — но никогда в логи, персистенцию или
 вебхук-пейлоады:
@@ -116,9 +116,44 @@ if ($attempt->nextAction instanceof ConfirmOnClient) {
 | `processing` | `Processing` |
 | `requires_action` | `RequiresAction` |
 | `requires_capture` | `RequiresCapture` |
-| `requires_payment_method` | `Failed` |
+| `requires_payment_method` | `RequiresPaymentMethod` |
 | `canceled` | `Canceled` |
 | Любой другой статус | `Pending` |
+
+`requires_payment_method` — **не** `Failed`. Stripe возвращает отклонённый
+интент в этот статус, покупатель вводит другую карту, и тот же интент доходит
+до `succeeded`; а `PaymentState::Failed` терминален, так что маппинг туда
+заставил бы потребителя, использующего `canTransitionTo()` как гейт, отбросить
+последующий успех. Сам отказ едет в `$attempt->failure`.
+
+### Отложенные интенты
+
+Опустите `paymentMethod` в `CreatePaymentRequest` — и шлюз создаст интент с
+включённым `automatic_payment_methods`, без привязанного метода, не подтверждая
+его: он останется в `requires_payment_method`. Попытка вернётся с
+`ConfirmOnClient`, а Payment Element соберёт метод на клиенте по этому
+client secret:
+
+```php
+$attempt = $gateway->createPayment(new CreatePaymentRequest(
+    operationId: new OperationId('order-42-charge-1'),
+    amount: Money::minorUnits(2_599, 'USD'),
+    // без paymentMethod — покупатель выберет его в браузере
+));
+```
+
+Передавайте `pm_`-ссылку, когда метод уже существует: собран на клиенте заранее
+или сохранён у провайдера.
+
+### Stripe Connect не поддерживается
+
+Платформа Connect получает события подключённых аккаунтов на тот же эндпоинт и
+с тем же секретом подписи; отличает их только поле `account` в событии. Этот
+пакет моделирует один аккаунт мерчанта, поэтому webhook-маппер **отвергает**
+любое событие с `account`, сообщая о нём как о неподдерживаемом (HTTP 204, без
+ретраев). Иначе платёж чужого аккаунта был бы привязан к заказу этого мерчанта.
+Если вы включаете Connect, вам нужна маршрутизация по аккаунтам, которой в этом
+пакете нет.
 
 ### Вебхуки
 
@@ -171,7 +206,14 @@ $processor = StripeWebhookProcessorFactory::create(
 
 ## Безопасность
 
-- Получайте `sk_*` и `whsec_*` из хранилища секретов; не логируйте и не сериализуйте их.
+- Получайте `sk_*` и `whsec_*` из хранилища секретов; не логируйте и не
+  сериализуйте их. `StripeCredentials`, `StripeWebhookSecret` и
+  `ConfirmOnClient` помогают: каждый скрывает значение из `__debugInfo()` и
+  запрещает `__serialize()`, потому что `#[\SensitiveParameter]` редактирует
+  только stack trace — но не `var_dump()`, не дампер страницы ошибки и не дамп
+  контейнера.
+- События, принадлежащие подключённому аккаунту, отвергаются, а не маппятся —
+  см. «Stripe Connect не поддерживается» выше.
 - `client_secret` PaymentIntent безопасен только для браузера покупателя и
   нигде больше: передавайте его на фронтенд через `ConfirmOnClient`, но не
   пускайте в логи, персистенцию и вебхук-пейлоады.

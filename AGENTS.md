@@ -48,6 +48,23 @@ make release-check
 
 ## Invariants & gotchas
 
+- **`requires_payment_method` maps to `RequiresPaymentMethod`, never `Failed`.**
+  Stripe parks a declined intent there and the customer can pay it with another
+  card, so the same intent still reaches `succeeded`; `Failed` is terminal in
+  the core enum. The decline travels in `$attempt->failure`.
+- **Stripe Connect is refused, not mapped.** The payload mapper throws
+  `UnsupportedWebhookEventException` for any event carrying `account`. Connected
+  accounts share this endpoint and this signing secret, so without that check a
+  foreign account's `pi_…` is indistinguishable from the merchant's own.
+- **`paymentMethod` is optional.** Omitted means the deferred flow:
+  `automatic_payment_methods[enabled]=true`, `confirm=false`, and
+  `ConfirmOnClient` carries the client secret. `ConfirmOnClient` is exposed for
+  `Pending`, `RequiresPaymentMethod` and `RequiresAction` — never for a terminal
+  state, and never over a more specific `next_action`.
+- **Secret carriers redact dumps.** `StripeCredentials`, `StripeWebhookSecret`
+  and `ConfirmOnClient` define `__debugInfo()` and refuse `__serialize()`.
+  `#[\SensitiveParameter]` covers stack traces only — keep both.
+
 - Money is integer minor units. Never use floats or assume two decimal places.
 - Stripe requests use `FormRequestBuilder`; credentials stay in headers and
   never enter URIs, logs, exceptions, diagnostics or fixtures.

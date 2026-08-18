@@ -17,6 +17,7 @@ use Rasuvaeff\Payments\Money;
 use Rasuvaeff\Payments\PartialRefundCapability;
 use Rasuvaeff\Payments\PaymentAttempt;
 use Rasuvaeff\Payments\PaymentGatewayInterface;
+use Rasuvaeff\Payments\PaymentMethodReference;
 use Rasuvaeff\Payments\PaymentOperationRequest;
 use Rasuvaeff\Payments\PaymentProvider;
 use Rasuvaeff\Payments\PaymentReference;
@@ -92,15 +93,22 @@ final readonly class StripeGateway implements
     #[\Override]
     public function createPayment(CreatePaymentRequest $request): PaymentAttempt
     {
-        $this->assertPaymentMethod(id: $request->paymentMethod->id, kind: $request->paymentMethod->kind);
+        $paymentMethod = $request->paymentMethod;
         $data = [
             'amount' => $request->amount->minorUnits,
             'currency' => strtolower($request->amount->currency),
-            StripeVocabulary::PAYMENT_METHOD => $request->paymentMethod->id,
             'capture_method' => $request->captureMethod->value,
             'confirmation_method' => $request->confirmationMethod->value,
-            'confirm' => $request->confirmationMethod === ConfirmationMethod::Automatic ? 'true' : 'false',
         ];
+
+        if ($paymentMethod instanceof PaymentMethodReference) {
+            $this->assertPaymentMethod(id: $paymentMethod->id, kind: $paymentMethod->kind);
+            $data[StripeVocabulary::PAYMENT_METHOD] = $paymentMethod->id;
+            $data['confirm'] = $request->confirmationMethod === ConfirmationMethod::Automatic ? 'true' : 'false';
+        } else {
+            $data['automatic_payment_methods[enabled]'] = 'true';
+            $data['confirm'] = 'false';
+        }
 
         $customer = $request->customer;
 
@@ -290,6 +298,14 @@ final readonly class StripeGateway implements
         return $data;
     }
 
+    /**
+     * Only reached when the caller supplied a payment method. Omitting it is
+     * the deferred flow: Stripe creates the intent with
+     * `automatic_payment_methods` enabled and no method attached, parks it in
+     * `requires_payment_method`, and the Payment Element collects the method
+     * client-side against the returned client secret. Such an intent cannot be
+     * confirmed server-side, so `confirm` is forced off.
+     */
     private function assertPaymentMethod(string $id, ?string $kind): void
     {
         if (

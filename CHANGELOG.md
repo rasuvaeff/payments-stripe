@@ -7,8 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Security
+
+- Webhook events belonging to a connected account (`account` present) are
+  refused. A Connect platform receives them on the same endpoint under the same
+  signature, and mapping one would attach a foreign account's payment to this
+  merchant's order.
+- `StripeCredentials`, `StripeWebhookSecret` and `ConfirmOnClient` hide their
+  secret from `__debugInfo()` and refuse serialization.
+  `#[\SensitiveParameter]` covers stack traces only.
+- `requires_payment_method` maps to `PaymentState::RequiresPaymentMethod`
+  instead of the terminal `Failed`. A declined intent can still be paid with
+  another card, and a consumer gating updates on `canTransitionTo()` would have
+  discarded the subsequent success.
+
 ### Added
 
+- Deferred PaymentIntent creation: omit `paymentMethod` and the gateway enables
+  `automatic_payment_methods`, leaves the intent unconfirmed and returns
+  `ConfirmOnClient` with the client secret the Payment Element needs.
 - `ConfirmOnClient` next action: exposes the PaymentIntent `client_secret`
   (the value Stripe designed for the customer's browser) when the intent still
   needs the customer and no more specific provider action applies. More

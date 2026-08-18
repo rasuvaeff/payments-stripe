@@ -19,6 +19,19 @@ Requires PHP 8.3-8.5, `ext-filter`, `rasuvaeff/payments`, PSR-18/PSR-17
   applying a webhook observation.
 - `client_secret` goes ONLY to the customer's browser via `ConfirmOnClient`;
   never to logs, persistence or webhook payloads.
+- `requires_payment_method` maps to `PaymentState::RequiresPaymentMethod`, NOT
+  `Failed`. Stripe returns a declined intent there and the same intent can still
+  reach `succeeded`; `Failed` is terminal. The decline is in `$attempt->failure`.
+- `paymentMethod` is optional on `CreatePaymentRequest`. Omit it for the
+  deferred flow: the gateway sends `automatic_payment_methods[enabled]=true`,
+  forces `confirm=false`, and the attempt returns `ConfirmOnClient` for the
+  Payment Element. Pass a `pm_` reference when the method already exists.
+- Stripe Connect is NOT supported. The webhook mapper throws
+  `UnsupportedWebhookEventException` for any event carrying `account` — a
+  connected account's event is not this merchant's.
+- `StripeCredentials`, `StripeWebhookSecret` and `ConfirmOnClient` redact
+  `__debugInfo()` and refuse `__serialize()`; `#[\SensitiveParameter]` covers
+  stack traces only.
 
 ## API
 

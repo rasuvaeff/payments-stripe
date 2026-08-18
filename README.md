@@ -91,9 +91,10 @@ confirmation: confirmation mode is selected when creating the PaymentIntent.
 
 ### Client-side confirmation
 
-When a PaymentIntent still needs the customer (`Pending` with no more
-specific provider action), the attempt carries a
-`ConfirmOnClient` next action with the intent's `client_secret`. Stripe
+When a PaymentIntent still needs the customer (`Pending`,
+`RequiresPaymentMethod` or `RequiresAction`, with no more specific provider
+action), the attempt carries a `ConfirmOnClient` next action with the intent's
+`client_secret`. Stripe
 designed this value for the customer's browser: `stripe.js`/Elements needs it
 to confirm the payment. Hand it to the frontend, never to logs, persistence
 or webhook payloads:
@@ -116,9 +117,44 @@ expose one.
 | `processing` | `Processing` |
 | `requires_action` | `RequiresAction` |
 | `requires_capture` | `RequiresCapture` |
-| `requires_payment_method` | `Failed` |
+| `requires_payment_method` | `RequiresPaymentMethod` |
 | `canceled` | `Canceled` |
 | Any other status | `Pending` |
+
+`requires_payment_method` is **not** `Failed`. Stripe returns a declined intent
+to that status, the customer supplies another card and the same intent reaches
+`succeeded` — and `PaymentState::Failed` is terminal, so mapping it there would
+make a consumer gating updates on `canTransitionTo()` discard the later
+success. The decline itself travels in `$attempt->failure`.
+
+### Deferred intents
+
+Omit `paymentMethod` from `CreatePaymentRequest` and the gateway creates the
+intent with `automatic_payment_methods` enabled and no method attached, leaving
+it unconfirmed in `requires_payment_method`. The attempt comes back with
+`ConfirmOnClient`, and the Payment Element collects a method client-side
+against that client secret:
+
+```php
+$attempt = $gateway->createPayment(new CreatePaymentRequest(
+    operationId: new OperationId('order-42-charge-1'),
+    amount: Money::minorUnits(2_599, 'USD'),
+    // no paymentMethod — the customer picks one in the browser
+));
+```
+
+Pass a `pm_` reference instead when the method already exists — collected
+client-side beforehand, or stored on file.
+
+### Stripe Connect is not supported
+
+A Connect platform receives its connected accounts' events on the same endpoint
+under the same signing secret; only the event's `account` field separates them.
+This package models a single merchant account, so the webhook mapper **refuses**
+any event carrying `account`, reporting it as an unsupported event (HTTP 204,
+never retried). Mapping it would attach a connected account's payment to this
+merchant's order. If you enable Connect, you need account-aware routing this
+package does not provide.
 
 ### Webhooks
 
@@ -171,7 +207,13 @@ $processor = StripeWebhookProcessorFactory::create(
 
 ## Security
 
-- Load `sk_*` and `whsec_*` values from secret storage; never log or serialize them.
+- Load `sk_*` and `whsec_*` values from secret storage; never log or serialize
+  them. `StripeCredentials`, `StripeWebhookSecret` and `ConfirmOnClient` help:
+  each hides its value from `__debugInfo()` and refuses `__serialize()`, because
+  `#[\SensitiveParameter]` redacts stack traces only — not a `var_dump()`, an
+  error-page dumper or a container dump.
+- Webhook events belonging to a connected account are refused rather than
+  mapped; see *Stripe Connect is not supported* above.
 - The PaymentIntent `client_secret` is safe for the customer's browser and
   nowhere else: pass it to the frontend through `ConfirmOnClient`, but keep it
   out of logs, persistence and webhook payloads.

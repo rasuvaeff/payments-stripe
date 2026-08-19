@@ -43,18 +43,6 @@
         "testo/testo": "^0.10.25",
         "vimeo/psalm": "^6.16"
     },
-    "repositories": [
-        {
-            "type": "path",
-            "url": "../payments-testing",
-            "options": {
-                "symlink": false,
-                "versions": {
-                    "rasuvaeff/payments-testing": "0.1.0"
-                }
-            }
-        }
-    ],
     "autoload": {
         "psr-4": {
             "Rasuvaeff\\PaymentsStripe\\": "src/"

@@ -8,23 +8,16 @@
         "summary": "build/infection-summary.log"
     },
     "testFramework": "testo",
-    "minMsi": 100,
+    "minMsi": 98.3,
+    // The gate is the number the suite actually reaches (98.37%, 362/368 killed
+    // on 2026-08-19), not 100 propped up by an ignore list. The six escapes are
+    // all PregQuote on the id whitelists: every Stripe id prefix is [a-z_] only (pm_, pi_, re_, cus_,
+    // evt_), so preg_quote() is a no-op on the current vocabulary and removing
+    // it cannot change a match — no test can distinguish them. The call stays as
+    // deliberate defence: a future prefix carrying a regex metacharacter would
+    // silently widen the whitelist without it. Raise the gate when the escapes
+    // are killed, never by ignoring them.
     "mutators": {
-        "@default": true,
-        // Equivalent mutants. Every Stripe id prefix is [a-z_] only (pm_, pi_,
-        // re_, cus_, evt_), so preg_quote() is a no-op on the current vocabulary
-        // and removing it cannot change a match. The call stays as deliberate
-        // defence: a future prefix carrying a regex metacharacter would silently
-        // widen the whitelist without it.
-        "PregQuote": {
-            "ignore": [
-                "Rasuvaeff\\PaymentsStripe\\StripeGateway::assertPaymentMethod",
-                "Rasuvaeff\\PaymentsStripe\\StripeGateway::assertPaymentReference",
-                "Rasuvaeff\\PaymentsStripe\\StripeGateway::assertRefundReference",
-                "Rasuvaeff\\PaymentsStripe\\StripeGateway::assertCustomerId",
-                "Rasuvaeff\\PaymentsStripe\\StripeWebhookPayloadMapper::assertId",
-                "Rasuvaeff\\PaymentsStripe\\StripeWebhookValidator::validate"
-            ]
-        }
+        "@default": true
     }
 }

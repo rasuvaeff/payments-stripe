@@ -1,0 +1,222 @@
+{
+    "openapi": "3.0.3",
+    "info": {
+        "title": "Stripe API (minimized for response-contract tests)",
+        "version": "2024-06-20"
+    },
+    "paths": {
+        "/v1/payment_intents/{intent}": {
+            "get": {
+                "operationId": "GetPaymentIntentsIntent",
+                "parameters": [
+                    {
+                        "name": "intent",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^pi_[A-Za-z0-9]{8,24}$"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "A PaymentIntent object.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/payment_intent"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/refunds/{refund}": {
+            "get": {
+                "operationId": "GetRefundsRefund",
+                "parameters": [
+                    {
+                        "name": "refund",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^re_[A-Za-z0-9]{8,24}$"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "A Refund object.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/refund"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "components": {
+        "schemas": {
+            "payment_intent": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "object",
+                    "amount",
+                    "currency",
+                    "created",
+                    "status"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "pattern": "^pi_[A-Za-z0-9]{8,24}$"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "requires_payment_method",
+                            "requires_confirmation",
+                            "requires_action",
+                            "processing",
+                            "requires_capture",
+                            "canceled",
+                            "succeeded"
+                        ]
+                    },
+                    "amount": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 99999999
+                    },
+                    "currency": {
+                        "type": "string",
+                        "pattern": "^[a-z]{3}$"
+                    },
+                    "created": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4102444800
+                    },
+                    "object": {
+                        "type": "string",
+                        "enum": [
+                            "payment_intent"
+                        ]
+                    },
+                    "client_secret": {
+                        "type": "string",
+                        "pattern": "^pi_[A-Za-z0-9]{8,24}_secret_[A-Za-z0-9]{8,24}$"
+                    },
+                    "last_payment_error": {
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                            "code": {
+                                "type": "string",
+                                "pattern": "^[a-z_]{1,40}$"
+                            },
+                            "decline_code": {
+                                "type": "string",
+                                "pattern": "^[a-z_]{1,40}$"
+                            },
+                            "message": {
+                                "type": "string",
+                                "pattern": "^[a-zA-Z0-9 _.,-]{1,120}$"
+                            }
+                        }
+                    },
+                    "next_action": {
+                        "type": "object",
+                        "nullable": true,
+                        "required": [
+                            "type",
+                            "redirect_to_url"
+                        ],
+                        "properties": {
+                            "type": {
+                                "type": "string",
+                                "const": "redirect_to_url"
+                            },
+                            "redirect_to_url": {
+                                "type": "object",
+                                "required": [
+                                    "url"
+                                ],
+                                "properties": {
+                                    "url": {
+                                        "type": "string",
+                                        "pattern": "^https://hooks[a-z0-9]{0,10}/[a-z0-9]{1,16}$"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "refund": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "object",
+                    "amount",
+                    "currency",
+                    "created",
+                    "payment_intent"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "pattern": "^re_[A-Za-z0-9]{8,24}$"
+                    },
+                    "failure_reason": {
+                        "type": "string",
+                        "pattern": "^[a-z_]{1,40}$"
+                    },
+                    "amount": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 99999999
+                    },
+                    "currency": {
+                        "type": "string",
+                        "pattern": "^[a-z]{3}$"
+                    },
+                    "created": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4102444800
+                    },
+                    "payment_intent": {
+                        "type": "string",
+                        "pattern": "^pi_[A-Za-z0-9]{8,24}$"
+                    },
+                    "object": {
+                        "type": "string",
+                        "enum": [
+                            "refund"
+                        ]
+                    },
+                    "status": {
+                        "type": "string",
+                        "nullable": true,
+                        "enum": [
+                            "pending",
+                            "succeeded",
+                            "failed",
+                            "canceled",
+                            "requires_action"
+                        ]
+                    }
+                }
+            }
+        }
+    }
+}

@@ -6,6 +6,8 @@ namespace Rasuvaeff\PaymentsStripe\Tests;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response;
+use Psr\Http\Client\ClientInterface;
+use Psr\Http\Message\RequestInterface;
 use Rasuvaeff\Payments\CreatePaymentRequest;
 use Rasuvaeff\Payments\Money;
 use Rasuvaeff\Payments\OperationId;
@@ -13,9 +15,14 @@ use Rasuvaeff\Payments\PaymentMethodReference;
 use Rasuvaeff\Payments\PaymentState;
 use Rasuvaeff\PaymentsStripe\StripeCredentials;
 use Rasuvaeff\PaymentsStripe\StripeGatewayFactory;
+use Rasuvaeff\Understudy\Arg;
+use Rasuvaeff\Understudy\Understudy;
 use Testo\Assert;
 use Testo\Codecov\Covers;
 use Testo\Test;
+
+use function Rasuvaeff\Understudy\verify;
+use function Rasuvaeff\Understudy\when;
 
 #[Test]
 #[Covers(StripeGatewayFactory::class)]
@@ -24,7 +31,8 @@ final class StripeGatewayFactoryTest
     public function wiresTheDefaultGatewayComposition(): void
     {
         $factory = new Psr17Factory();
-        $client = new QueueHttpClient(new Response(status: 200, body: Fixture::read(name: 'payment-intent-succeeded')));
+        $client = Understudy::for(ClientInterface::class);
+        when(fn() => $client->sendRequest(Arg::any()))->returns(new Response(status: 200, body: Fixture::read(name: 'payment-intent-succeeded')));
         $gateway = StripeGatewayFactory::create(
             credentials: new StripeCredentials(secretKey: 'sk_test_fixture'),
             client: $client,
@@ -38,21 +46,24 @@ final class StripeGatewayFactoryTest
             paymentMethod: new PaymentMethodReference(id: 'pm_fixture'),
             idempotencyKey: 'idem_factory',
         ));
-        $sent = $client->requests[0];
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $client->sendRequest($sent->capture()), times: 1);
+        $request = $sent->last();
 
         Assert::same($attempt->state, PaymentState::Succeeded);
         Assert::same($attempt->payment->id, 'pi_fixtureSucceeded');
-        Assert::same($sent->getMethod(), 'POST');
-        Assert::same((string) $sent->getUri(), 'https://api.stripe.com/v1/payment_intents');
-        Assert::same($sent->getHeaderLine('Authorization'), 'Bearer sk_test_fixture');
-        Assert::same($sent->getHeaderLine('Content-Type'), 'application/x-www-form-urlencoded');
-        Assert::same($sent->getHeaderLine('Idempotency-Key'), 'idem_factory');
+        Assert::same($request->getMethod(), 'POST');
+        Assert::same((string) $request->getUri(), 'https://api.stripe.com/v1/payment_intents');
+        Assert::same($request->getHeaderLine('Authorization'), 'Bearer sk_test_fixture');
+        Assert::same($request->getHeaderLine('Content-Type'), 'application/x-www-form-urlencoded');
+        Assert::same($request->getHeaderLine('Idempotency-Key'), 'idem_factory');
     }
 
     public function honorsACustomConfiguration(): void
     {
         $factory = new Psr17Factory();
-        $client = new QueueHttpClient(new Response(status: 200, body: Fixture::read(name: 'payment-intent-succeeded')));
+        $client = Understudy::for(ClientInterface::class);
+        when(fn() => $client->sendRequest(Arg::any()))->returns(new Response(status: 200, body: Fixture::read(name: 'payment-intent-succeeded')));
         $gateway = StripeGatewayFactory::create(
             credentials: new StripeCredentials(secretKey: 'sk_test_fixture'),
             client: $client,
@@ -65,6 +76,9 @@ final class StripeGatewayFactoryTest
             payment: new \Rasuvaeff\Payments\PaymentReference(provider: $gateway->provider(), id: 'pi_fixtureSucceeded', kind: 'payment_intent'),
         ));
 
-        Assert::same((string) $client->requests[0]->getUri(), 'https://stripe.proxy.test/v1/payment_intents/pi_fixtureSucceeded');
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $client->sendRequest($sent->capture()), times: 1);
+
+        Assert::same((string) $sent->last()->getUri(), 'https://stripe.proxy.test/v1/payment_intents/pi_fixtureSucceeded');
     }
 }

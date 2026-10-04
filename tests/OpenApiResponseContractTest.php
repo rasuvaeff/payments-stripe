@@ -20,6 +20,7 @@ use Rasuvaeff\Payments\RefundReference;
 use Rasuvaeff\Payments\RefundState;
 use Rasuvaeff\Payments\RetrievePaymentRequest;
 use Rasuvaeff\Payments\RetrieveRefundRequest;
+use Rasuvaeff\Payments\TransportInterface;
 use Rasuvaeff\PaymentsStripe\Internal\StripeResponseMapper;
 use Rasuvaeff\PaymentsStripe\StripeCredentials;
 use Rasuvaeff\PaymentsStripe\StripeGateway;
@@ -27,10 +28,14 @@ use Rasuvaeff\PropertyTesting\OpenApi\NegativeResponseCaseArbitrary;
 use Rasuvaeff\PropertyTesting\OpenApi\ResponseCaseArbitrary;
 use Rasuvaeff\PropertyTesting\OpenApi\ResponseMaterializer;
 use Rasuvaeff\PropertyTesting\Random;
+use Rasuvaeff\Understudy\Arg;
+use Rasuvaeff\Understudy\Understudy;
 use Testo\Assert;
 use Testo\Codecov\CoversNothing;
 use Testo\Data\DataProvider;
 use Testo\Test;
+
+use function Rasuvaeff\Understudy\when;
 
 /**
  * Acceptance fixture for rasuvaeff/property-testing-openapi#13: generated
@@ -317,10 +322,12 @@ final class OpenApiResponseContractTest
     private function gateway(ResponseInterface $response): StripeGateway
     {
         $factory = new Psr17Factory();
+        $transport = Understudy::for(TransportInterface::class);
+        when(fn() => $transport->send(Arg::any()))->returns($response);
 
         return new StripeGateway(
             credentials: new StripeCredentials(secretKey: 'sk_test_fixture'),
-            transport: new QueueTransport($response),
+            transport: $transport,
             requestBuilder: new FormRequestBuilder(requestFactory: $factory, streamFactory: $factory),
             responseDecoder: new JsonResponseDecoder(),
             clock: new FixedClock(time: new \DateTimeImmutable('@1785686500')),

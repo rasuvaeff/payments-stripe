@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Rasuvaeff\PaymentsStripe\Tests;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
+use Psr\Http\Client\ClientInterface;
 use Rasuvaeff\Payments\ObservedPaymentEvent;
 use Rasuvaeff\Payments\PaymentProvider;
 use Rasuvaeff\Payments\ProcessedWebhook;
@@ -14,6 +15,7 @@ use Rasuvaeff\Payments\WebhookEventStoreInterface;
 use Rasuvaeff\Payments\WebhookInput;
 use Rasuvaeff\PaymentsStripe\StripeWebhookProcessorFactory;
 use Rasuvaeff\PaymentsStripe\StripeWebhookSecret;
+use Rasuvaeff\Understudy\Understudy;
 use Testo\Assert;
 use Testo\Codecov\Covers;
 use Testo\Test;
@@ -27,7 +29,7 @@ final class StripeWebhookProcessorFactoryTest
     public function assemblesAWorkingWebhookPipeline(): void
     {
         $factory = new Psr17Factory();
-        $client = new QueueHttpClient();
+        $client = Understudy::for(ClientInterface::class);
         $eventStore = new InMemoryEventStore();
         $queue = new RecordingQueue();
         $processor = StripeWebhookProcessorFactory::create(
@@ -42,7 +44,7 @@ final class StripeWebhookProcessorFactoryTest
         Assert::instanceOf($result, ProcessedWebhook::class);
         Assert::same($result->event->providerEventId, 'evt_fixturePaymentSucceeded');
         Assert::same($queue->accepted?->providerEventId, 'evt_fixturePaymentSucceeded');
-        Assert::false($client->requests !== []);
+        Understudy::unused($client);
     }
 
     private function input(): WebhookInput

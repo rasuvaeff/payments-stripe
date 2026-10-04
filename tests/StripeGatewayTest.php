@@ -6,6 +6,7 @@ namespace Rasuvaeff\PaymentsStripe\Tests;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response;
+use Psr\Http\Message\RequestInterface;
 use Rasuvaeff\Payments\CaptureMethod;
 use Rasuvaeff\Payments\CapturePaymentRequest;
 use Rasuvaeff\Payments\ConfirmationMethod;
@@ -30,6 +31,7 @@ use Rasuvaeff\Payments\RetrievePaymentRequest;
 use Rasuvaeff\Payments\RetrieveRefundRequest;
 use Rasuvaeff\Payments\SandboxCapability;
 use Rasuvaeff\Payments\ThreeDsCapability;
+use Rasuvaeff\Payments\TransportInterface;
 use Rasuvaeff\Payments\WebhookCapability;
 use Rasuvaeff\PaymentsStripe\ConfirmOnClient;
 use Rasuvaeff\PaymentsStripe\StripeCredentials;
@@ -39,10 +41,15 @@ use Rasuvaeff\PaymentsTesting\CancelGatewayAssertions;
 use Rasuvaeff\PaymentsTesting\CaptureGatewayAssertions;
 use Rasuvaeff\PaymentsTesting\PaymentGatewayAssertions;
 use Rasuvaeff\PaymentsTesting\RefundGatewayAssertions;
+use Rasuvaeff\Understudy\Arg;
+use Rasuvaeff\Understudy\Understudy;
 use Testo\Assert;
 use Testo\Codecov\Covers;
 use Testo\Expect;
 use Testo\Test;
+
+use function Rasuvaeff\Understudy\verify;
+use function Rasuvaeff\Understudy\when;
 
 #[Test]
 #[Covers(StripeGateway::class)]
@@ -64,14 +71,16 @@ final class StripeGatewayTest
             idempotencyKey: 'idem_create',
         );
         $attempt = PaymentGatewayAssertions::assertCreatePayment(gateway: $gateway, request: $request);
-        $sent = $transport->requests[0];
-        parse_str((string) $sent->getBody(), $form);
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+        $requestSent = $sent->last();
+        parse_str((string) $requestSent->getBody(), $form);
 
-        Assert::same($sent->getMethod(), 'POST');
-        Assert::same((string) $sent->getUri(), 'https://api.stripe.com/v1/payment_intents');
-        Assert::same($sent->getHeaderLine('Authorization'), 'Bearer sk_test_fixture');
-        Assert::same($sent->getHeaderLine('Stripe-Version'), '2026-07-29.dahlia');
-        Assert::same($sent->getHeaderLine('Idempotency-Key'), 'idem_create');
+        Assert::same($requestSent->getMethod(), 'POST');
+        Assert::same((string) $requestSent->getUri(), 'https://api.stripe.com/v1/payment_intents');
+        Assert::same($requestSent->getHeaderLine('Authorization'), 'Bearer sk_test_fixture');
+        Assert::same($requestSent->getHeaderLine('Stripe-Version'), '2026-07-29.dahlia');
+        Assert::same($requestSent->getHeaderLine('Idempotency-Key'), 'idem_create');
         Assert::same($form, [
             'amount' => '2599',
             'currency' => 'usd',
@@ -91,13 +100,14 @@ final class StripeGatewayTest
 
     public function mapsRequiredActionAndFailure(): void
     {
-        $transport = new QueueTransport(
+        $transport = $this->transportReturning(
             $this->response('payment-intent-requires-action'),
             $this->response('payment-intent-failed'),
         );
         $gateway = $this->gateway(transport: $transport);
         $action = $gateway->createPayment(request: $this->createRequest(operation: 'op_action'));
         $failed = $gateway->createPayment(request: $this->createRequest(operation: 'op_failed'));
+        verify(fn() => $transport->send(Arg::any()), times: 2);
 
         Assert::same($action->state, PaymentState::RequiresAction);
         Assert::instanceOf($action->nextAction, RedirectToUrl::class);
@@ -147,7 +157,9 @@ final class StripeGatewayTest
             operationId: new OperationId(value: 'op_deferred'),
             amount: new Money(minorUnits: 2599, currency: 'USD'),
         ));
-        parse_str((string) $transport->requests[0]->getBody(), $form);
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+        parse_str((string) $sent->last()->getBody(), $form);
 
         Assert::same($form, [
             'amount' => '2599',
@@ -169,7 +181,7 @@ final class StripeGatewayTest
             '"client_secret":"pi_fixtureAction_secret_test","next_action"',
             Fixture::read(name: 'payment-intent-requires-action'),
         );
-        $transport = new QueueTransport(new Response(status: 200, body: $body));
+        $transport = $this->transportReturning(new Response(status: 200, body: $body));
         $gateway = $this->gateway(transport: $transport);
         $attempt = $gateway->createPayment(request: $this->createRequest(operation: 'op_action_with_secret'));
 
@@ -184,7 +196,7 @@ final class StripeGatewayTest
             '"client_secret":"pi_fixtureSucceeded_secret_test","next_action"',
             Fixture::read(name: 'payment-intent-succeeded'),
         );
-        $transport = new QueueTransport(new Response(status: 200, body: $body));
+        $transport = $this->transportReturning(new Response(status: 200, body: $body));
         $gateway = $this->gateway(transport: $transport);
         $attempt = $gateway->createPayment(request: $this->createRequest(operation: 'op_succeeded_with_secret'));
 
@@ -197,7 +209,7 @@ final class StripeGatewayTest
         $payload = json_decode(Fixture::read(name: 'payment-intent-requires-confirmation'));
         \assert($payload instanceof \stdClass);
         unset($payload->client_secret);
-        $transport = new QueueTransport(new Response(status: 200, body: json_encode($payload)));
+        $transport = $this->transportReturning(new Response(status: 200, body: json_encode($payload)));
         $gateway = $this->gateway(transport: $transport);
         $attempt = $gateway->createPayment(request: $this->createRequest(operation: 'op_pending_without_secret'));
 
@@ -217,7 +229,9 @@ final class StripeGatewayTest
             idempotencyKey: 'idem_refund',
         );
         $attempt = RefundGatewayAssertions::assertCreateRefund(gateway: $gateway, request: $request);
-        parse_str((string) $transport->requests[0]->getBody(), $form);
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+        parse_str((string) $sent->last()->getBody(), $form);
 
         Assert::same($form, [
             'payment_intent' => 'pi_fixtureSucceeded',
@@ -243,7 +257,7 @@ final class StripeGatewayTest
 
     public function retrievesCapturesCancelsAndRetrievesRefund(): void
     {
-        $transport = new QueueTransport(
+        $transport = $this->transportReturning(
             $this->response('payment-intent-succeeded'),
             $this->response('payment-intent-succeeded'),
             $this->response('payment-intent-succeeded'),
@@ -287,19 +301,25 @@ final class StripeGatewayTest
             ),
         );
 
-        Assert::same($transport->requests[0]->getMethod(), 'GET');
-        Assert::same((string) $transport->requests[0]->getUri(), 'https://api.stripe.com/v1/payment_intents/pi_fixtureSucceeded');
-        Assert::same((string) $transport->requests[1]->getUri(), 'https://api.stripe.com/v1/payment_intents/pi_fixtureSucceeded/capture');
-        Assert::same((string) $transport->requests[1]->getBody(), 'amount_to_capture=2599');
-        Assert::same((string) $transport->requests[2]->getUri(), 'https://api.stripe.com/v1/payment_intents/pi_fixtureSucceeded/cancel');
-        Assert::same((string) $transport->requests[3]->getUri(), 'https://api.stripe.com/v1/refunds/re_fixtureSucceeded');
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 4);
+        [$retrieve, $capture, $cancel, $refund] = $sent->all();
+
+        Assert::same($retrieve->getMethod(), 'GET');
+        Assert::same((string) $retrieve->getUri(), 'https://api.stripe.com/v1/payment_intents/pi_fixtureSucceeded');
+        Assert::same((string) $capture->getUri(), 'https://api.stripe.com/v1/payment_intents/pi_fixtureSucceeded/capture');
+        Assert::same((string) $capture->getBody(), 'amount_to_capture=2599');
+        Assert::same((string) $cancel->getUri(), 'https://api.stripe.com/v1/payment_intents/pi_fixtureSucceeded/cancel');
+        Assert::same((string) $refund->getUri(), 'https://api.stripe.com/v1/refunds/re_fixtureSucceeded');
     }
 
     public function advertisesCapabilitiesByCredentialMode(): void
     {
-        $test = PaymentGatewayAssertions::assertCapabilities(gateway: $this->gateway(transport: new QueueTransport()));
+        $testTransport = Understudy::for(TransportInterface::class);
+        $test = PaymentGatewayAssertions::assertCapabilities(gateway: $this->gateway(transport: $testTransport));
+        $liveTransport = Understudy::for(TransportInterface::class);
         $live = $this->gateway(
-            transport: new QueueTransport(),
+            transport: $liveTransport,
             credentials: new StripeCredentials(secretKey: 'sk_live_fixture'),
         )->capabilities();
 
@@ -310,11 +330,15 @@ final class StripeGatewayTest
         Assert::null($test->get(PartialRefundCapability::class)?->maximumRefunds);
         Assert::same($test->get(SandboxCapability::class)?->environment, 'stripe_test');
         Assert::null($live->get(SandboxCapability::class));
+        Understudy::unused($testTransport);
+        Understudy::unused($liveTransport);
     }
 
     public function rejectsForeignReferencesBeforeTransport(): void
     {
-        $gateway = $this->gateway(transport: new QueueTransport());
+        $transport = Understudy::for(TransportInterface::class);
+        Understudy::strict($transport);
+        $gateway = $this->gateway(transport: $transport);
 
         Expect::exception(\InvalidArgumentException::class);
         $gateway->createRefund(request: new CreateRefundRequest(
@@ -339,16 +363,19 @@ final class StripeGatewayTest
             paymentMethod: new PaymentMethodReference(id: 'pm_fixture'),
             confirmationMethod: ConfirmationMethod::Manual,
         ));
-        parse_str((string) $transport->requests[0]->getBody(), $form);
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+        parse_str((string) $sent->last()->getBody(), $form);
 
-        Assert::same((string) $transport->requests[0]->getUri(), 'https://stripe.proxy.test/v1/payment_intents');
-        Assert::same($transport->requests[0]->getHeaderLine('Stripe-Version'), '2025-12-15.clover');
+        Assert::same((string) $sent->last()->getUri(), 'https://stripe.proxy.test/v1/payment_intents');
+        Assert::same($sent->last()->getHeaderLine('Stripe-Version'), '2025-12-15.clover');
         Assert::same($form['confirm'] ?? null, 'false');
     }
 
     public function enforcesAllProviderSpecificReferenceGrammars(): void
     {
-        $gateway = $this->gateway(transport: new QueueTransport());
+        $transport = Understudy::for(TransportInterface::class);
+        $gateway = $this->gateway(transport: $transport);
         $provider = $gateway->provider();
         $other = new \Rasuvaeff\Payments\PaymentProvider(value: 'other');
         $cases = [
@@ -403,6 +430,7 @@ final class StripeGatewayTest
         }
 
         Assert::same($rejected, count($cases));
+        Understudy::unused($transport);
     }
 
     public function preservesMetadataBoundaryValuesAndRejectsUnsafeOnes(): void
@@ -414,7 +442,9 @@ final class StripeGatewayTest
             paymentMethod: new PaymentMethodReference(id: 'pm_fixture'),
             metadata: [str_repeat('k', 40) => str_repeat('v', 500), 'nothing' => null, 'yes' => true],
         ));
-        parse_str((string) $transport->requests[0]->getBody(), $form);
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+        parse_str((string) $sent->last()->getBody(), $form);
 
         Assert::same($form['metadata'][str_repeat('k', 40)] ?? null, str_repeat('v', 500));
         Assert::same($form['metadata']['nothing'] ?? null, '');
@@ -426,8 +456,10 @@ final class StripeGatewayTest
             ['bad[key]' => 'value'],
             ['key' => str_repeat('v', 501)],
         ] as $metadata) {
+            $rejecting = Understudy::for(TransportInterface::class);
+
             try {
-                $this->gateway(transport: new QueueTransport())->createPayment(request: new CreatePaymentRequest(
+                $this->gateway(transport: $rejecting)->createPayment(request: new CreatePaymentRequest(
                     operationId: new OperationId(value: 'bad_metadata'),
                     amount: new Money(minorUnits: 1, currency: 'USD'),
                     paymentMethod: new PaymentMethodReference(id: 'pm_fixture'),
@@ -436,6 +468,7 @@ final class StripeGatewayTest
                 Assert::fail('Expected unsafe Stripe metadata rejection');
             } catch (\InvalidArgumentException) {
             }
+            Understudy::unused($rejecting);
         }
     }
 
@@ -449,7 +482,9 @@ final class StripeGatewayTest
             paymentMethod: new PaymentMethodReference(id: 'pm_fixture'),
             customer: new CustomerReference(id: 'customer-1'),
         ));
-        parse_str((string) $transport->requests[0]->getBody(), $form);
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+        parse_str((string) $sent->last()->getBody(), $form);
 
         Assert::false(array_key_exists('customer', $form));
     }
@@ -468,7 +503,9 @@ final class StripeGatewayTest
 
     public function rejectsAPaymentReferenceWithAForeignKind(): void
     {
-        $gateway = $this->gateway(transport: new QueueTransport());
+        $transport = Understudy::for(TransportInterface::class);
+        Understudy::strict($transport);
+        $gateway = $this->gateway(transport: $transport);
 
         Expect::exception(\InvalidArgumentException::class)
             ->withMessage('Stripe payment reference must use provider stripe, a pi_ id and payment_intent kind');
@@ -480,7 +517,9 @@ final class StripeGatewayTest
 
     public function rejectsAnOtherwiseValidPaymentReferenceFromAnotherProvider(): void
     {
-        $gateway = $this->gateway(transport: new QueueTransport());
+        $transport = Understudy::for(TransportInterface::class);
+        Understudy::strict($transport);
+        $gateway = $this->gateway(transport: $transport);
 
         Expect::exception(\InvalidArgumentException::class)
             ->withMessage('Stripe payment reference must use provider stripe, a pi_ id and payment_intent kind');
@@ -496,7 +535,9 @@ final class StripeGatewayTest
 
     public function namesTheUnsupportedRefundReason(): void
     {
-        $gateway = $this->gateway(transport: new QueueTransport());
+        $transport = Understudy::for(TransportInterface::class);
+        Understudy::strict($transport);
+        $gateway = $this->gateway(transport: $transport);
 
         Expect::exception(\InvalidArgumentException::class)
             ->withMessage('Unsupported Stripe refund reason "other"');
@@ -520,7 +561,9 @@ final class StripeGatewayTest
 
     public function rejectsARefundReferenceWithAForeignKind(): void
     {
-        $gateway = $this->gateway(transport: new QueueTransport());
+        $transport = Understudy::for(TransportInterface::class);
+        Understudy::strict($transport);
+        $gateway = $this->gateway(transport: $transport);
 
         Expect::exception(\InvalidArgumentException::class)
             ->withMessage('Stripe refund reference must use provider stripe, a re_ id and refund kind');
@@ -532,7 +575,9 @@ final class StripeGatewayTest
 
     public function rejectsAnOtherwiseValidRefundReferenceFromAnotherProvider(): void
     {
-        $gateway = $this->gateway(transport: new QueueTransport());
+        $transport = Understudy::for(TransportInterface::class);
+        Understudy::strict($transport);
+        $gateway = $this->gateway(transport: $transport);
 
         Expect::exception(\InvalidArgumentException::class)
             ->withMessage('Stripe refund reference must use provider stripe, a re_ id and refund kind');
@@ -547,7 +592,7 @@ final class StripeGatewayTest
     }
 
     private function gateway(
-        QueueTransport $transport,
+        TransportInterface $transport,
         ?StripeCredentials $credentials = null,
         ?StripeGatewayConfig $config = null,
     ): StripeGateway {
@@ -563,9 +608,17 @@ final class StripeGatewayTest
         );
     }
 
-    private function transport(string $fixture): QueueTransport
+    private function transport(string $fixture): TransportInterface
     {
-        return new QueueTransport($this->response(fixture: $fixture));
+        return $this->transportReturning($this->response(fixture: $fixture));
+    }
+
+    private function transportReturning(Response ...$responses): TransportInterface
+    {
+        $transport = Understudy::for(TransportInterface::class);
+        when(fn() => $transport->send(Arg::any()))->returns(...$responses);
+
+        return $transport;
     }
 
     private function response(string $fixture): Response
@@ -593,7 +646,7 @@ final class StripeGatewayTest
     private function paymentReference(): PaymentReference
     {
         return new PaymentReference(
-            provider: $this->gateway(transport: new QueueTransport())->provider(),
+            provider: $this->gateway(transport: Understudy::for(TransportInterface::class))->provider(),
             id: 'pi_fixtureSucceeded',
             kind: 'payment_intent',
         );

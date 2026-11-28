@@ -160,6 +160,7 @@ final readonly class StripeGateway implements
         $data = [];
 
         if ($request->amount instanceof Money) {
+            $this->assertPaymentCurrency(payment: $request->payment, amount: $request->amount, operation: 'capture');
             $data['amount_to_capture'] = $request->amount->minorUnits;
         }
 
@@ -201,6 +202,7 @@ final readonly class StripeGateway implements
         $data = [StripeVocabulary::PAYMENT_INTENT => $request->payment->id];
 
         if ($request->amount instanceof Money) {
+            $this->assertPaymentCurrency(payment: $request->payment, amount: $request->amount, operation: 'refund');
             $data['amount'] = $request->amount->minorUnits;
         }
 
@@ -264,6 +266,28 @@ final readonly class StripeGateway implements
         $requestInfo = $this->mapper->requestInfo(response: $response, receivedAt: $this->clock->now());
 
         return [$this->responseDecoder->decode(response: $response), $requestInfo];
+    }
+
+    /**
+     * Stripe takes `amount_to_capture` and a refund `amount` in the currency
+     * of the PaymentIntent and accepts no currency of its own for either
+     * (https://docs.stripe.com/api/payment_intents/capture,
+     * https://docs.stripe.com/api/refunds/create). An amount in another
+     * currency would move money in the payment's currency — 1000 JPY asked,
+     * $10.00 refunded — so the intent is read first and a mismatch is refused
+     * before anything is posted. A currency never changes after the intent is
+     * created, so the read cannot race the write.
+     */
+    private function assertPaymentCurrency(PaymentReference $payment, Money $amount, string $operation): void
+    {
+        [$payload] = $this->send(method: 'GET', path: '/v1/payment_intents/' . $payment->id);
+        $currency = StripeResponseMapper::money(payload: $payload)->currency;
+
+        if ($currency !== $amount->currency) {
+            throw new \InvalidArgumentException(
+                'Stripe ' . $operation . ' currency ' . $amount->currency . ' does not match the payment currency ' . $currency,
+            );
+        }
     }
 
     /**

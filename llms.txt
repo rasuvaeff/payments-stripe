@@ -46,6 +46,13 @@ endpoint and pinned API version.
 - `CancelGatewayInterface::cancelPayment`
 - `RefundGatewayInterface::createRefund/retrieveRefund`
 
+A capture or refund with an explicit `amount` first reads the intent
+(`GET /v1/payment_intents/{id}`, one extra call) and throws
+`InvalidArgumentException` before posting when the amount's currency differs
+from the intent's: Stripe takes these amounts in the intent's currency and has
+no currency field for them. Without an amount there is no extra call. A refund
+answered in another currency than requested raises `MalformedResponseException`.
+
 `ConfirmOnClient` (a `NextAction`) exposes `->clientSecret` when the intent
 still needs the customer and no more specific action applies; more specific
 actions (`RedirectToUrl`, `UseSdk`) win, terminal states never expose one.

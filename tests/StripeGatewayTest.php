@@ -219,7 +219,10 @@ final class StripeGatewayTest
 
     public function createsPartialRefundWithContract(): void
     {
-        $transport = $this->transport('refund-succeeded');
+        $transport = $this->transportReturning(
+            $this->response('payment-intent-succeeded'),
+            $this->response('refund-succeeded'),
+        );
         $gateway = $this->gateway(transport: $transport);
         $request = new CreateRefundRequest(
             operationId: new OperationId(value: 'op_refund'),
@@ -230,8 +233,13 @@ final class StripeGatewayTest
         );
         $attempt = RefundGatewayAssertions::assertCreateRefund(gateway: $gateway, request: $request);
         $sent = Arg::captor(RequestInterface::class);
-        verify(fn() => $transport->send($sent->capture()), times: 1);
-        parse_str((string) $sent->last()->getBody(), $form);
+        verify(fn() => $transport->send($sent->capture()), times: 2);
+        [$read, $refund] = $sent->all();
+        parse_str((string) $refund->getBody(), $form);
+
+        Assert::same($read->getMethod(), 'GET');
+        Assert::same((string) $read->getUri(), 'https://api.stripe.com/v1/payment_intents/pi_fixtureSucceeded');
+        Assert::same($refund->getMethod(), 'POST');
 
         Assert::same($form, [
             'payment_intent' => 'pi_fixtureSucceeded',
@@ -240,6 +248,100 @@ final class StripeGatewayTest
         ]);
         Assert::same($attempt->state, RefundState::Succeeded);
         Assert::same($attempt->actualAmount?->minorUnits, 1000);
+    }
+
+    /**
+     * Stripe takes a refund `amount` in the currency of the charge and has no
+     * currency of its own for it ("how much of this charge to refund",
+     * https://docs.stripe.com/api/refunds/create). A refund requested in
+     * another currency would move money in the payment currency — 1000 JPY
+     * asked, $10.00 refunded — so it is refused after reading the intent and
+     * before anything is posted.
+     */
+    public function refusesARefundInAnotherCurrencyBeforeMoneyMoves(): void
+    {
+        $transport = $this->transport('payment-intent-succeeded');
+        $gateway = $this->gateway(transport: $transport);
+
+        try {
+            $gateway->createRefund(request: new CreateRefundRequest(
+                operationId: new OperationId(value: 'op_refund_jpy'),
+                payment: $this->paymentReference(),
+                amount: new Money(minorUnits: 1000, currency: 'JPY'),
+                idempotencyKey: 'idem_refund_jpy',
+            ));
+        } catch (\InvalidArgumentException $exception) {
+            Assert::same($exception->getMessage(), 'Stripe refund currency JPY does not match the payment currency USD');
+            $this->assertOnlyTheIntentWasRead(transport: $transport);
+
+            return;
+        }
+
+        Assert::fail('Expected the refund to be refused');
+    }
+
+    /**
+     * `amount_to_capture` is likewise in the intent's currency
+     * (https://docs.stripe.com/api/payment_intents/capture): capturing
+     * 500 EUR on a USD intent would silently capture $5.00.
+     */
+    public function refusesACaptureInAnotherCurrencyBeforeMoneyMoves(): void
+    {
+        $transport = $this->transport('payment-intent-succeeded');
+        $gateway = $this->gateway(transport: $transport);
+
+        try {
+            $gateway->capturePayment(request: new CapturePaymentRequest(
+                operationId: new OperationId(value: 'op_capture_eur'),
+                payment: $this->paymentReference(),
+                amount: new Money(minorUnits: 500, currency: 'EUR'),
+                idempotencyKey: 'idem_capture_eur',
+            ));
+        } catch (\InvalidArgumentException $exception) {
+            Assert::same($exception->getMessage(), 'Stripe capture currency EUR does not match the payment currency USD');
+            $this->assertOnlyTheIntentWasRead(transport: $transport);
+
+            return;
+        }
+
+        Assert::fail('Expected the capture to be refused');
+    }
+
+    /**
+     * Without an amount Stripe refunds or captures the remainder in the
+     * payment's own currency, so there is nothing to compare and no extra
+     * read.
+     */
+    public function fullRefundAndCaptureSkipTheCurrencyRead(): void
+    {
+        $transport = $this->transportReturning(
+            $this->response('refund-succeeded'),
+            $this->response('payment-intent-succeeded'),
+        );
+        $gateway = $this->gateway(transport: $transport);
+        $gateway->createRefund(request: new CreateRefundRequest(
+            operationId: new OperationId(value: 'op_refund_full'),
+            payment: $this->paymentReference(),
+        ));
+        $gateway->capturePayment(request: new CapturePaymentRequest(
+            operationId: new OperationId(value: 'op_capture_full'),
+            payment: $this->paymentReference(),
+        ));
+
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 2);
+        [$refund, $capture] = $sent->all();
+        Assert::same($refund->getMethod(), 'POST');
+        Assert::same((string) $refund->getUri(), 'https://api.stripe.com/v1/refunds');
+        Assert::same($capture->getMethod(), 'POST');
+    }
+
+    private function assertOnlyTheIntentWasRead(TransportInterface $transport): void
+    {
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+        Assert::same($sent->last()->getMethod(), 'GET');
+        Assert::same((string) $sent->last()->getUri(), 'https://api.stripe.com/v1/payment_intents/pi_fixtureSucceeded');
     }
 
     public function mapsFailedRefund(): void
@@ -258,6 +360,7 @@ final class StripeGatewayTest
     public function retrievesCapturesCancelsAndRetrievesRefund(): void
     {
         $transport = $this->transportReturning(
+            $this->response('payment-intent-succeeded'),
             $this->response('payment-intent-succeeded'),
             $this->response('payment-intent-succeeded'),
             $this->response('payment-intent-succeeded'),
@@ -302,11 +405,13 @@ final class StripeGatewayTest
         );
 
         $sent = Arg::captor(RequestInterface::class);
-        verify(fn() => $transport->send($sent->capture()), times: 4);
-        [$retrieve, $capture, $cancel, $refund] = $sent->all();
+        verify(fn() => $transport->send($sent->capture()), times: 5);
+        [$retrieve, $currencyRead, $capture, $cancel, $refund] = $sent->all();
 
         Assert::same($retrieve->getMethod(), 'GET');
         Assert::same((string) $retrieve->getUri(), 'https://api.stripe.com/v1/payment_intents/pi_fixtureSucceeded');
+        Assert::same($currencyRead->getMethod(), 'GET');
+        Assert::same((string) $currencyRead->getUri(), 'https://api.stripe.com/v1/payment_intents/pi_fixtureSucceeded');
         Assert::same((string) $capture->getUri(), 'https://api.stripe.com/v1/payment_intents/pi_fixtureSucceeded/capture');
         Assert::same((string) $capture->getBody(), 'amount_to_capture=2599');
         Assert::same((string) $cancel->getUri(), 'https://api.stripe.com/v1/payment_intents/pi_fixtureSucceeded/cancel');

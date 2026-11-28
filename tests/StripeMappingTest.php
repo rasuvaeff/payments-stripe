@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\PaymentsStripe\Tests;
 
+use Rasuvaeff\Payments\MalformedResponseException;
+use Rasuvaeff\Payments\Money;
+use Rasuvaeff\Payments\OperationId;
 use Rasuvaeff\Payments\PaymentState;
+use Rasuvaeff\Payments\ProviderRequestInfo;
 use Rasuvaeff\Payments\RefundState;
 use Rasuvaeff\PaymentsStripe\Internal\StripeResponseMapper;
 use Rasuvaeff\PropertyTesting\Classify;
@@ -12,6 +16,7 @@ use Rasuvaeff\PropertyTesting\Property;
 use Testo\Assert;
 use Testo\Codecov\Covers;
 use Testo\Data\DataProvider;
+use Testo\Expect;
 use Testo\Test;
 
 #[Test]
@@ -35,6 +40,62 @@ final class StripeMappingTest
         yield 'success' => ['succeeded', PaymentState::Succeeded];
         yield 'confirmation' => ['requires_confirmation', PaymentState::Pending];
         yield 'unknown' => ['new_future_status', PaymentState::Pending];
+    }
+
+    /**
+     * The request currency was checked against the intent before the call,
+     * so a refund answered in another currency means Stripe and the adapter
+     * disagree about the payment. That is a malformed answer naming the
+     * refund — never the core's `InvalidArgumentException`, which reads as
+     * "nothing happened" after money has moved, and never a pending refund
+     * that silently records the requested currency.
+     */
+    #[DataProvider('refundStatusProvider')]
+    public function refusesARefundAnsweredInAnotherCurrency(string $status): void
+    {
+        Expect::exception(MalformedResponseException::class)
+            ->withMessage('Stripe refund re_1 is in USD, not the requested JPY');
+        (new StripeResponseMapper())->refundAttempt(
+            payload: [
+                'id' => 're_1',
+                'status' => $status,
+                'amount' => 1000,
+                'currency' => 'usd',
+                'payment_intent' => 'pi_1',
+                'created' => 1780000000,
+            ],
+            operationId: new OperationId(value: 'op_refund'),
+            requestInfo: new ProviderRequestInfo(receivedAt: new \DateTimeImmutable('@1780000000')),
+            requestedAmount: new Money(minorUnits: 1000, currency: 'JPY'),
+        );
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function refundStatusProvider(): iterable
+    {
+        yield 'succeeded' => ['succeeded'];
+        yield 'pending' => ['pending'];
+    }
+
+    public function keepsTheRequestedAmountOfAPendingRefundInTheSameCurrency(): void
+    {
+        $attempt = (new StripeResponseMapper())->refundAttempt(
+            payload: [
+                'id' => 're_1',
+                'status' => 'pending',
+                'amount' => 1000,
+                'currency' => 'usd',
+                'payment_intent' => 'pi_1',
+                'created' => 1780000000,
+            ],
+            operationId: new OperationId(value: 'op_refund'),
+            requestInfo: new ProviderRequestInfo(receivedAt: new \DateTimeImmutable('@1780000000')),
+            requestedAmount: new Money(minorUnits: 900, currency: 'USD'),
+        );
+
+        Assert::same($attempt->requestedAmount->minorUnits, 900);
+        Assert::same($attempt->requestedAmount->currency, 'USD');
+        Assert::null($attempt->actualAmount);
     }
 
     #[DataProvider('refundStateProvider')]

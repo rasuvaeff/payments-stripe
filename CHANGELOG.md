@@ -60,6 +60,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`auto`), named example tuples and `Classify::cover()` distribution gates;
   `rasuvaeff/rector-named-literals` gates named-literal arguments.
 
+### Fixed
+
+- A partial capture or refund in a currency other than the payment's is refused before any money moves. Stripe takes `amount_to_capture` and a refund `amount` in the PaymentIntent's currency (https://docs.stripe.com/api/payment_intents/capture, https://docs.stripe.com/api/refunds/create); the currency of the request `Money` was neither sent nor checked, so `Money(1000, 'JPY')` refunded $10.00 on a USD payment and then the core threw `InvalidArgumentException` (or, for a pending refund, recorded 1000 JPY). With an explicit amount the gateway now reads the intent first and throws `InvalidArgumentException` before posting on a mismatch; a refund answered in another currency than requested raises `MalformedResponseException` naming the refund. **Behaviour change:** a capture or refund with an amount makes one extra `GET /v1/payment_intents/{id}` call.
+
 ## 0.1.0 — 2026-08-03
 
 - Added Stripe PaymentIntent create, retrieve, capture and cancel operations.

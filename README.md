@@ -89,6 +89,16 @@ The gateway implements `PaymentGatewayInterface`, `CaptureGatewayInterface`,
 `CancelGatewayInterface`, and `RefundGatewayInterface`. It does not implement
 confirmation: confirmation mode is selected when creating the PaymentIntent.
 
+Stripe takes a partial capture (`amount_to_capture`) and a partial refund
+(`amount`) in the PaymentIntent's currency and has no currency field for
+either. So when `CapturePaymentRequest::$amount` or `CreateRefundRequest::$amount`
+is set, the gateway first reads the intent (`GET /v1/payment_intents/{id}`) and
+throws `InvalidArgumentException` **before** posting anything if the currency
+differs — a 1000 JPY refund on a USD payment would otherwise refund $10.00.
+A full capture or refund (no amount) makes no extra call. A refund Stripe
+answers in a currency other than the requested one raises
+`MalformedResponseException` naming the refund id.
+
 ### Client-side confirmation
 
 When a PaymentIntent still needs the customer (`Pending`,

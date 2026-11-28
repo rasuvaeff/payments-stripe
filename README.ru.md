@@ -89,6 +89,15 @@ Gateway реализует `PaymentGatewayInterface`, `CaptureGatewayInterface`,
 `CancelGatewayInterface` и `RefundGatewayInterface`. Отдельный confirm-интерфейс
 не реализован: режим подтверждения выбирается при создании PaymentIntent.
 
+Частичный capture (`amount_to_capture`) и частичный refund (`amount`) Stripe
+принимает в валюте PaymentIntent, и поля валюты у них нет. Поэтому если задан
+`CapturePaymentRequest::$amount` или `CreateRefundRequest::$amount`, gateway
+сначала читает интент (`GET /v1/payment_intents/{id}`) и бросает
+`InvalidArgumentException` **до** отправки чего-либо, если валюта не совпадает:
+иначе refund 1000 JPY на USD-платёж вернул бы $10.00. Полный capture или refund
+(без суммы) лишнего вызова не делает. Refund, на который Stripe ответил в
+валюте, отличной от запрошенной, даёт `MalformedResponseException` с id рефанда.
+
 ### Подтверждение на клиенте
 
 Если PaymentIntent ещё ждёт покупателя (`Pending`, `RequiresPaymentMethod` или

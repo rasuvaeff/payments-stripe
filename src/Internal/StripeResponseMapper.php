@@ -70,6 +70,19 @@ final readonly class StripeResponseMapper
         $this->assertId(id: $id, prefix: StripeVocabulary::REFUND_ID_PREFIX, name: 'Stripe refund id');
         $status = StripePayload::nullableString(payload: $payload, key: 'status') ?? 'pending';
         $amount = self::money(payload: $payload);
+
+        // The gateway checked the requested currency against the intent
+        // before the call, so a refund answered in another one means Stripe
+        // and the adapter disagree about the payment. Saying so names the
+        // refund; letting the core's RefundAttempt guard throw instead would
+        // read as "nothing happened" after money moved, and a pending refund
+        // would record the requested currency without a word.
+        if ($requestedAmount instanceof Money && $requestedAmount->currency !== $amount->currency) {
+            throw new MalformedResponseException(
+                'Stripe refund ' . $id . ' is in ' . $amount->currency . ', not the requested ' . $requestedAmount->currency,
+            );
+        }
+
         $payment = $this->paymentReference(payload: $payload, fallback: $fallbackPayment);
         $createdAt = self::timestamp(payload: $payload, key: 'created');
         $updatedAt = $requestInfo->receivedAt < $createdAt ? $createdAt : $requestInfo->receivedAt;

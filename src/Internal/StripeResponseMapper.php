@@ -90,11 +90,19 @@ final readonly class StripeResponseMapper
     {
         $requestId = trim($response->getHeaderLine('Request-Id'));
 
-        return new ProviderRequestInfo(
-            receivedAt: $receivedAt,
-            requestId: $requestId !== '' ? $requestId : null,
-            retryAfterSeconds: $this->nonNegativeHeader(response: $response, name: 'Retry-After'),
-        );
+        try {
+            return new ProviderRequestInfo(
+                receivedAt: $receivedAt,
+                requestId: $requestId !== '' ? $requestId : null,
+                retryAfterSeconds: $this->nonNegativeHeader(response: $response, name: 'Retry-After'),
+            );
+        } catch (\InvalidArgumentException $exception) {
+            // A diagnostic header the core VO refuses (a request id above its
+            // byte cap) is a provider answer the contract rejects — the same
+            // translation the payload mappers do, not a raw
+            // InvalidArgumentException escaping the mapper.
+            throw self::malformed(exception: $exception);
+        }
     }
 
     /**
@@ -306,7 +314,10 @@ final readonly class StripeResponseMapper
         $details = $nextAction[$type] ?? [];
 
         if ($type === 'redirect_to_url' && is_array($details)) {
-            return new RedirectToUrl(url: self::text(value: $details['url'] ?? null));
+            $url = self::text(value: $details['url'] ?? null);
+            StripeSchema::assertRedirectUrl(url: $url);
+
+            return new RedirectToUrl(url: $url);
         }
 
         if (!is_array($details) || ($details !== [] && array_is_list($details))) {

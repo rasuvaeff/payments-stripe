@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\PaymentsStripe\Tests;
 
+use Nyholm\Psr7\Response;
 use Rasuvaeff\Payments\MalformedResponseException;
 use Rasuvaeff\Payments\Money;
 use Rasuvaeff\Payments\OperationId;
@@ -156,6 +157,46 @@ final class StripeMappingTest
             ],
             operationId: new OperationId(value: 'op_vo'),
             requestInfo: new ProviderRequestInfo(receivedAt: new \DateTimeImmutable('@1785686500')),
+        );
+    }
+
+    /**
+     * A schema pattern's `$` also matches before a single trailing newline
+     * (see StripeSchema), and the mapper re-checks the wire URL with the same
+     * shape anchored by `\z`: a URL carrying one must not reach `RedirectToUrl`,
+     * whose own httpsUrl check reads a byte-agnostic parse_url result.
+     */
+    public function refusesATrailingNewlineRedirectAsMalformed(): void
+    {
+        Expect::exception(MalformedResponseException::class)
+            ->withMessage('Stripe redirect URL has invalid format');
+        (new StripeResponseMapper())->paymentAttempt(
+            payload: [
+                'id' => 'pi_1',
+                'amount' => 100,
+                'currency' => 'usd',
+                'created' => 1785686400,
+                'status' => 'requires_action',
+                'next_action' => ['type' => 'redirect_to_url', 'redirect_to_url' => ['url' => "https://ok.host/a\n"]],
+            ],
+            operationId: new OperationId(value: 'op_vo'),
+            requestInfo: new ProviderRequestInfo(receivedAt: new \DateTimeImmutable('@1785686500')),
+        );
+    }
+
+    /**
+     * The provider request id is untrusted header data like any response
+     * field: the VO refusal surfaces as the terminal MalformedResponseException
+     * (adapter contract), not as a raw InvalidArgumentException.
+     */
+    public function mapsAnOversizedRequestIdToAMalformedResponse(): void
+    {
+        Expect::exception(MalformedResponseException::class)->withMessage(
+            'Stripe response contains a value the payment contract rejects: Provider request id must not exceed 255 bytes',
+        );
+        (new StripeResponseMapper())->requestInfo(
+            response: new Response(status: 200, headers: ['Request-Id' => str_repeat('r', 256)]),
+            receivedAt: new \DateTimeImmutable('@1785686500'),
         );
     }
 

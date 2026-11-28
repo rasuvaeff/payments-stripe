@@ -38,6 +38,7 @@ use Rasuvaeff\Payments\WebhookCapability;
 use Rasuvaeff\PaymentsStripe\Internal\StripeAmount;
 use Rasuvaeff\PaymentsStripe\Internal\StripeProvider;
 use Rasuvaeff\PaymentsStripe\Internal\StripeResponseMapper;
+use Rasuvaeff\PaymentsStripe\Internal\StripeSchema;
 use Rasuvaeff\PaymentsStripe\Internal\StripeVocabulary;
 
 /**
@@ -310,7 +311,8 @@ final readonly class StripeGateway implements
     private function assertPaymentCurrency(PaymentReference $payment, Money $amount, string $operation): void
     {
         [$payload] = $this->send(method: 'GET', path: '/v1/payment_intents/' . $payment->id);
-        $currency = StripeResponseMapper::money(payload: $payload)->currency;
+        $intent = StripeSchema::parse(schema: StripeSchema::paymentIntent(), payload: $payload, what: 'PaymentIntent');
+        $currency = StripeResponseMapper::money(payload: $intent)->currency;
 
         if ($currency !== $amount->currency) {
             throw new \InvalidArgumentException(

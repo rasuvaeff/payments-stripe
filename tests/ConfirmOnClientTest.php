@@ -66,7 +66,7 @@ final class ConfirmOnClientTest
         $action = new ConfirmOnClient(clientSecret: 'pi_fixture_secret_test');
 
         Assert::same(json_encode($action), '{}');
-        Assert::string(var_export(get_object_vars($action), true))->notContains('pi_fixture_secret_test');
+        Assert::string(var_export(get_object_vars($action), return: true))->notContains('pi_fixture_secret_test');
     }
 
     public function refusesToBeRestoredFromSerializedState(): void

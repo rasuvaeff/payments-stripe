@@ -10,8 +10,9 @@ use Rasuvaeff\Payments\OperationId;
 use Rasuvaeff\Payments\PaymentState;
 use Rasuvaeff\Payments\ProviderRequestInfo;
 use Rasuvaeff\Payments\RefundState;
-use Rasuvaeff\PaymentsStripe\Internal\StripePayload;
 use Rasuvaeff\PaymentsStripe\Internal\StripeResponseMapper;
+use Rasuvaeff\PaymentsStripe\Internal\StripeSchema;
+use Rasuvaeff\PaymentsStripe\Tests\Support\StripeGenerators;
 use Rasuvaeff\PropertyTesting\Classify;
 use Rasuvaeff\PropertyTesting\Property;
 use Testo\Assert;
@@ -22,7 +23,7 @@ use Testo\Test;
 
 #[Test]
 #[Covers(StripeResponseMapper::class)]
-#[Covers(StripePayload::class)]
+#[Covers(StripeSchema::class)]
 final class StripeMappingTest
 {
     #[DataProvider('paymentStateProvider')]
@@ -158,10 +159,14 @@ final class StripeMappingTest
         );
     }
 
-    public function wrapsRefundValueObjectErrorsAsMalformed(): void
+    /**
+     * The schema caps a status at the value object's 255 bytes, so an
+     * oversized one is refused while parsing.
+     */
+    public function refusesAnOversizedRefundStatusWhileParsing(): void
     {
         Expect::exception(MalformedResponseException::class)
-            ->withMessage('Stripe response contains a value the payment contract rejects: Raw refund status must not exceed 255 bytes');
+            ->withMessage('Stripe refund is malformed: $.status String length must be at most 255, got 256');
         (new StripeResponseMapper())->refundAttempt(
             payload: [
                 'id' => 're_1',
@@ -174,5 +179,82 @@ final class StripeMappingTest
             operationId: new OperationId(value: 'op_vo'),
             requestInfo: new ProviderRequestInfo(receivedAt: new \DateTimeImmutable('@1785686500')),
         );
+    }
+
+    /**
+     * Adapter property: any PaymentIntent the schema accepts maps, and its
+     * state is exactly the documented table's (unknown statuses → Pending,
+     * never Succeeded). The captured amount is present exactly when Stripe
+     * reported `amount_received`.
+     *
+     * @param array<string, mixed> $intent
+     */
+    #[Property(runs: 300, generators: [StripeGenerators::class, 'paymentIntentProperty'])]
+    public function anyWellFormedPaymentIntentMapsPerTheStatusTable(array $intent): void
+    {
+        $status = $intent['status'];
+        \assert(is_string($status));
+        $known = in_array($status, StripeGenerators::PAYMENT_STATUSES, strict: true);
+        Classify::cover($known, 'documented status', 50.0);
+        Classify::cover(!$known, 'unknown status', 5.0);
+        Classify::cover(isset($intent['next_action']), 'next action', 5.0);
+        Classify::cover(isset($intent['amount_received']), 'amount received', 5.0);
+
+        $attempt = (new StripeResponseMapper())->paymentAttempt(
+            payload: $intent,
+            operationId: new OperationId(value: 'op_property'),
+            requestInfo: new ProviderRequestInfo(receivedAt: new \DateTimeImmutable('@1785686500')),
+        );
+
+        Assert::same($attempt->state, StripeResponseMapper::paymentState(status: $status));
+        Assert::same($attempt->rawStatus, $status);
+        Assert::true($known || $attempt->state === PaymentState::Pending);
+        Assert::same(!$attempt->capturedAmount instanceof \Rasuvaeff\Payments\Money, !isset($intent['amount_received']));
+        Assert::same($attempt->amount->currency, strtoupper((string) $intent['currency']));
+    }
+
+    /**
+     * Removing a field the adapter needs, or breaking its type, is refused
+     * as malformed — never mapped, never a bare `InvalidArgumentException`.
+     *
+     * @param array{array<string, mixed>, string} $case
+     */
+    #[Property(runs: 200, generators: [StripeGenerators::class, 'brokenPaymentIntent'])]
+    public function aBrokenPaymentIntentIsRefusedAsMalformed(array $case): void
+    {
+        [$intent, $field] = $case;
+        Classify::label($field);
+
+        Expect::exception(MalformedResponseException::class);
+        (new StripeResponseMapper())->paymentAttempt(
+            payload: $intent,
+            operationId: new OperationId(value: 'op_property'),
+            requestInfo: new ProviderRequestInfo(receivedAt: new \DateTimeImmutable('@1785686500')),
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $refund
+     */
+    #[Property(runs: 300, generators: [StripeGenerators::class, 'refundProperty'])]
+    public function anyWellFormedRefundMapsPerTheStatusTable(array $refund): void
+    {
+        $status = $refund['status'] ?? null;
+        \assert(is_string($status));
+        $state = StripeResponseMapper::refundState(status: $status);
+        Classify::cover($state === RefundState::Succeeded, 'succeeded', 10.0);
+        Classify::cover($state === RefundState::Failed, 'failed', 10.0);
+        Classify::cover($state === RefundState::Pending, 'pending', 10.0);
+
+        $attempt = (new StripeResponseMapper())->refundAttempt(
+            payload: $refund,
+            operationId: new OperationId(value: 'op_property'),
+            requestInfo: new ProviderRequestInfo(receivedAt: new \DateTimeImmutable('@1785686500')),
+        );
+
+        Assert::same($attempt->state, $state);
+        Assert::same($attempt->actualAmount instanceof \Rasuvaeff\Payments\Money, $state === RefundState::Succeeded);
+        Assert::same($attempt->failure instanceof \Rasuvaeff\Payments\PaymentFailure, $status === 'failed');
+        Assert::same($attempt->payment->id, 'pi_generated');
     }
 }

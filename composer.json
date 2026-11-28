@@ -26,7 +26,8 @@
         "psr/clock": "^1.0",
         "psr/http-client": "^1.0",
         "psr/http-message": "^2.0",
-        "rasuvaeff/payments": "^0.3"
+        "rasuvaeff/payments": "^0.3",
+        "rasuvaeff/schema": "^1.1.2"
     },
     "require-dev": {
         "ergebnis/composer-normalize": "^2.51",

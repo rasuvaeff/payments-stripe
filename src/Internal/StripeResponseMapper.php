@@ -22,10 +22,14 @@ use Rasuvaeff\Payments\UseSdk;
 use Rasuvaeff\PaymentsStripe\ConfirmOnClient;
 
 /**
+ * Maps the Stripe objects parsed by {@see StripeSchema} onto the core contract.
+ *
  * @internal
  */
 final readonly class StripeResponseMapper
 {
+    private const int ID_MAXIMUM_LENGTH = 255;
+
     /**
      * @param array<string, mixed> $payload
      */
@@ -34,8 +38,10 @@ final readonly class StripeResponseMapper
         OperationId $operationId,
         ProviderRequestInfo $requestInfo,
     ): PaymentAttempt {
+        $intent = StripeSchema::parse(schema: StripeSchema::paymentIntent(), payload: $payload, what: 'PaymentIntent');
+
         try {
-            return $this->buildPaymentAttempt(payload: $payload, operationId: $operationId, requestInfo: $requestInfo);
+            return $this->buildPaymentAttempt(intent: $intent, operationId: $operationId, requestInfo: $requestInfo);
         } catch (\InvalidArgumentException $exception) {
             throw self::malformed(exception: $exception);
         }
@@ -51,9 +57,11 @@ final readonly class StripeResponseMapper
         ?PaymentReference $fallbackPayment = null,
         ?Money $requestedAmount = null,
     ): RefundAttempt {
+        $refund = StripeSchema::parse(schema: StripeSchema::refund(), payload: $payload, what: 'refund');
+
         try {
             return $this->buildRefundAttempt(
-                payload: $payload,
+                refund: $refund,
                 operationId: $operationId,
                 requestInfo: $requestInfo,
                 fallbackPayment: $fallbackPayment,
@@ -65,94 +73,16 @@ final readonly class StripeResponseMapper
     }
 
     /**
-     * A core value object refused a provider value (an oversized id, a
-     * malformed URL, an empty client secret). Only MalformedResponseException
-     * is terminal for the webhook pipeline and tells a caller the provider
-     * answered something this adapter cannot represent.
+     * A core value object refused a provider value. Only
+     * MalformedResponseException is terminal for the webhook pipeline and
+     * tells a caller the provider answered something this adapter cannot
+     * represent.
      */
     public static function malformed(\InvalidArgumentException $exception): MalformedResponseException
     {
         return new MalformedResponseException(
             'Stripe response contains a value the payment contract rejects: ' . $exception->getMessage(),
             previous: $exception,
-        );
-    }
-
-    /**
-     * @param array<string, mixed> $payload
-     */
-    private function buildPaymentAttempt(
-        array $payload,
-        OperationId $operationId,
-        ProviderRequestInfo $requestInfo,
-    ): PaymentAttempt {
-        $id = StripePayload::string(payload: $payload, key: 'id');
-        $this->assertId(id: $id, prefix: StripeVocabulary::PAYMENT_INTENT_ID_PREFIX, name: 'Stripe PaymentIntent id');
-        $status = StripePayload::string(payload: $payload, key: 'status');
-        $amount = self::money(payload: $payload);
-        $createdAt = self::timestamp(payload: $payload, key: 'created');
-        $updatedAt = $requestInfo->receivedAt < $createdAt ? $createdAt : $requestInfo->receivedAt;
-
-        return new PaymentAttempt(
-            operationId: $operationId,
-            provider: StripeProvider::get(),
-            payment: new PaymentReference(provider: StripeProvider::get(), id: $id, kind: StripeVocabulary::PAYMENT_INTENT),
-            amount: $amount,
-            state: self::paymentState(status: $status),
-            rawStatus: $status,
-            createdAt: $createdAt,
-            updatedAt: $updatedAt,
-            requestInfo: $requestInfo,
-            failure: $this->paymentFailure(payload: $payload, status: $status),
-            nextAction: $this->nextAction(payload: $payload, state: self::paymentState(status: $status)),
-        );
-    }
-
-    /**
-     * @param array<string, mixed> $payload
-     */
-    private function buildRefundAttempt(
-        array $payload,
-        OperationId $operationId,
-        ProviderRequestInfo $requestInfo,
-        ?PaymentReference $fallbackPayment,
-        ?Money $requestedAmount,
-    ): RefundAttempt {
-        $id = StripePayload::string(payload: $payload, key: 'id');
-        $this->assertId(id: $id, prefix: StripeVocabulary::REFUND_ID_PREFIX, name: 'Stripe refund id');
-        $status = StripePayload::nullableString(payload: $payload, key: 'status') ?? 'pending';
-        $amount = self::money(payload: $payload);
-
-        // The gateway checked the requested currency against the intent
-        // before the call, so a refund answered in another one means Stripe
-        // and the adapter disagree about the payment. Saying so names the
-        // refund; letting the core's RefundAttempt guard throw instead would
-        // read as "nothing happened" after money moved, and a pending refund
-        // would record the requested currency without a word.
-        if ($requestedAmount instanceof Money && $requestedAmount->currency !== $amount->currency) {
-            throw new MalformedResponseException(
-                'Stripe refund ' . $id . ' is in ' . $amount->currency . ', not the requested ' . $requestedAmount->currency,
-            );
-        }
-
-        $payment = $this->paymentReference(payload: $payload, fallback: $fallbackPayment);
-        $createdAt = self::timestamp(payload: $payload, key: 'created');
-        $updatedAt = $requestInfo->receivedAt < $createdAt ? $createdAt : $requestInfo->receivedAt;
-        $state = self::refundState(status: $status);
-
-        return new RefundAttempt(
-            operationId: $operationId,
-            provider: StripeProvider::get(),
-            refund: new RefundReference(provider: StripeProvider::get(), id: $id, kind: StripeVocabulary::REFUND),
-            payment: $payment,
-            requestedAmount: $requestedAmount ?? $amount,
-            actualAmount: $state === RefundState::Succeeded ? $amount : null,
-            state: $state,
-            rawStatus: $status,
-            createdAt: $createdAt,
-            updatedAt: $updatedAt,
-            requestInfo: $requestInfo,
-            failure: $this->refundFailure(payload: $payload, status: $status),
         );
     }
 
@@ -203,48 +133,129 @@ final readonly class StripeResponseMapper
     /**
      * @param array<string, mixed> $payload
      */
-    public static function money(array $payload): Money
+    /**
+     * @param array<string, mixed> $payload a payload {@see StripeSchema} parsed
+     */
+    public static function money(array $payload, string $key = 'amount'): Money
     {
         return StripeAmount::fromWire(
-            amount: StripePayload::integer(payload: $payload, key: 'amount'),
-            currency: strtoupper(StripePayload::string(payload: $payload, key: 'currency')),
+            amount: self::integer(value: $payload[$key] ?? null),
+            currency: strtoupper(self::text(value: $payload['currency'] ?? null)),
         );
     }
 
-    /**
-     * @param array<string, mixed> $payload
-     */
-    public static function timestamp(array $payload, string $key): \DateTimeImmutable
+    public static function timestamp(int $timestamp): \DateTimeImmutable
     {
-        $timestamp = StripePayload::integer(payload: $payload, key: $key);
-
-        if ($timestamp < 0) {
-            throw new MalformedResponseException('Stripe response timestamp cannot be negative');
-        }
-
         return new \DateTimeImmutable('@' . $timestamp);
     }
 
     /**
-     * @param array<string, mixed> $payload
+     * @psalm-assert non-empty-string $id
      */
-    private function paymentFailure(array $payload, string $status): ?PaymentFailure
+    public static function assertId(string $id, string $prefix, string $name): void
     {
-        $error = StripePayload::nullableObject(payload: $payload, key: 'last_payment_error');
+        if (preg_match('/^' . $prefix . '[A-Za-z0-9]+\z/', $id) !== 1 || strlen($id) > self::ID_MAXIMUM_LENGTH) {
+            throw new MalformedResponseException($name . ' has invalid format');
+        }
+    }
 
-        if ($error === null) {
+    /**
+     * @param array<string, mixed> $intent
+     */
+    private function buildPaymentAttempt(
+        array $intent,
+        OperationId $operationId,
+        ProviderRequestInfo $requestInfo,
+    ): PaymentAttempt {
+        $id = self::text(value: $intent['id'] ?? null);
+        self::assertId(id: $id, prefix: StripeVocabulary::PAYMENT_INTENT_ID_PREFIX, name: 'Stripe PaymentIntent id');
+        $status = self::text(value: $intent['status'] ?? null);
+        $createdAt = self::timestamp(timestamp: self::integer(value: $intent['created'] ?? null));
+        $updatedAt = $requestInfo->receivedAt < $createdAt ? $createdAt : $requestInfo->receivedAt;
+        $state = self::paymentState(status: $status);
+
+        return new PaymentAttempt(
+            operationId: $operationId,
+            provider: StripeProvider::get(),
+            payment: new PaymentReference(provider: StripeProvider::get(), id: $id, kind: StripeVocabulary::PAYMENT_INTENT),
+            amount: self::money(payload: $intent),
+            state: $state,
+            rawStatus: $status,
+            createdAt: $createdAt,
+            updatedAt: $updatedAt,
+            requestInfo: $requestInfo,
+            failure: $this->paymentFailure(intent: $intent, status: $status),
+            nextAction: $this->nextAction(intent: $intent, state: $state),
+            capturedAmount: isset($intent['amount_received']) ? self::money(payload: $intent, key: 'amount_received') : null,
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $refund
+     */
+    private function buildRefundAttempt(
+        array $refund,
+        OperationId $operationId,
+        ProviderRequestInfo $requestInfo,
+        ?PaymentReference $fallbackPayment,
+        ?Money $requestedAmount,
+    ): RefundAttempt {
+        $id = self::text(value: $refund['id'] ?? null);
+        self::assertId(id: $id, prefix: StripeVocabulary::REFUND_ID_PREFIX, name: 'Stripe refund id');
+        $status = $this->optionalText(value: $refund['status'] ?? null) ?? 'pending';
+        $amount = self::money(payload: $refund);
+
+        // The gateway checked the requested currency against the intent
+        // before the call, so a refund answered in another one means Stripe
+        // and the adapter disagree about the payment. Saying so names the
+        // refund; letting the core's RefundAttempt guard throw instead would
+        // read as "nothing happened" after money moved, and a pending refund
+        // would record the requested currency without a word.
+        if ($requestedAmount instanceof Money && $requestedAmount->currency !== $amount->currency) {
+            throw new MalformedResponseException(
+                'Stripe refund ' . $id . ' is in ' . $amount->currency . ', not the requested ' . $requestedAmount->currency,
+            );
+        }
+
+        $createdAt = self::timestamp(timestamp: self::integer(value: $refund['created'] ?? null));
+        $updatedAt = $requestInfo->receivedAt < $createdAt ? $createdAt : $requestInfo->receivedAt;
+        $state = self::refundState(status: $status);
+        $failureReason = $this->optionalText(value: $refund['failure_reason'] ?? null);
+
+        return new RefundAttempt(
+            operationId: $operationId,
+            provider: StripeProvider::get(),
+            refund: new RefundReference(provider: StripeProvider::get(), id: $id, kind: StripeVocabulary::REFUND),
+            payment: $this->paymentReference(link: $refund[StripeVocabulary::PAYMENT_INTENT] ?? null, fallback: $fallbackPayment),
+            requestedAmount: $requestedAmount ?? $amount,
+            actualAmount: $state === RefundState::Succeeded ? $amount : null,
+            state: $state,
+            rawStatus: $status,
+            createdAt: $createdAt,
+            updatedAt: $updatedAt,
+            requestInfo: $requestInfo,
+            failure: $status === StripeVocabulary::STATUS_FAILED
+                ? new PaymentFailure(code: $failureReason ?? 'refund_failed')
+                : null,
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $intent
+     */
+    private function paymentFailure(array $intent, string $status): ?PaymentFailure
+    {
+        $error = $intent['last_payment_error'] ?? null;
+
+        if (!is_array($error)) {
             return $status === StripeVocabulary::STATUS_REQUIRES_PAYMENT_METHOD
                 ? new PaymentFailure(code: 'payment_method_required')
                 : null;
         }
 
-        $code = $this->optionalString(payload: $error, key: 'code')
-            ?? $this->optionalString(payload: $error, key: 'decline_code')
-            ?? 'payment_failed';
-        $message = $this->optionalString(payload: $error, key: 'message');
-        $type = $this->optionalString(payload: $error, key: 'type');
-        $parameter = $this->optionalString(payload: $error, key: 'param');
-        $declineCode = $this->optionalString(payload: $error, key: 'decline_code');
+        $type = $this->optionalText(value: $error['type'] ?? null);
+        $parameter = $this->optionalText(value: $error['param'] ?? null);
+        $declineCode = $this->optionalText(value: $error['decline_code'] ?? null);
         $details = [];
 
         foreach (['type' => $type, 'parameter' => $parameter, 'decline_code' => $declineCode] as $key => $value) {
@@ -254,66 +265,52 @@ final readonly class StripeResponseMapper
         }
 
         return new PaymentFailure(
-            code: $code,
-            message: $message,
+            code: $this->optionalText(value: $error['code'] ?? null) ?? $declineCode ?? 'payment_failed',
+            message: $this->optionalText(value: $error['message'] ?? null),
             retryable: in_array($type, ['api_error', 'rate_limit_error'], strict: true),
             details: $details,
         );
     }
 
     /**
-     * @param array<string, mixed> $payload
+     * @param array<string, mixed> $intent
      */
-    private function refundFailure(array $payload, string $status): ?PaymentFailure
+    private function nextAction(array $intent, PaymentState $state): ?NextAction
     {
-        if ($status !== StripeVocabulary::STATUS_FAILED) {
-            return null;
+        if (isset($intent['next_action']) && is_array($intent['next_action'])) {
+            return $this->specificAction(nextAction: $intent['next_action']);
         }
 
-        $reason = StripePayload::nullableString(payload: $payload, key: 'failure_reason') ?? 'refund_failed';
-
-        return new PaymentFailure(code: $reason);
-    }
-
-    /**
-     * @param array<string, mixed> $payload
-     */
-    private function nextAction(array $payload, PaymentState $state): ?NextAction
-    {
-        $nextAction = StripePayload::nullableObject(payload: $payload, key: 'next_action');
-
-        if ($nextAction !== null) {
-            return $this->specificAction(nextAction: $nextAction);
-        }
-
-        if (
-            !in_array($state, [PaymentState::Pending, PaymentState::RequiresAction, PaymentState::RequiresPaymentMethod], strict: true)
-        ) {
+        if (!in_array($state, [PaymentState::Pending, PaymentState::RequiresAction, PaymentState::RequiresPaymentMethod], strict: true)) {
             return null;
         }
 
         // Stripe refuses a client-side confirmation of a manual intent: it is
         // confirmed with the secret key through confirmPayment().
-        if (($payload['confirmation_method'] ?? null) === 'manual') {
+        if (($intent['confirmation_method'] ?? null) === 'manual') {
             return null;
         }
 
-        $clientSecret = StripePayload::nullableString(payload: $payload, key: 'client_secret');
+        $clientSecret = $this->optionalText(value: $intent['client_secret'] ?? null);
 
         return $clientSecret !== null ? new ConfirmOnClient(clientSecret: $clientSecret) : null;
     }
 
     /**
-     * @param array<string, mixed> $nextAction
+     * @param array<array-key, mixed> $nextAction
      * @return RedirectToUrl|UseSdk
      */
     private function specificAction(array $nextAction): NextAction
     {
-        $type = StripePayload::string(payload: $nextAction, key: 'type');
-        $details = StripePayload::nullableObject(payload: $nextAction, key: $type) ?? [];
+        $type = self::text(value: $nextAction['type'] ?? null);
+        $details = $nextAction[$type] ?? [];
 
-        if ($type === 'redirect_to_url') {
-            return new RedirectToUrl(url: StripePayload::string(payload: $details, key: 'url'));
+        if ($type === 'redirect_to_url' && is_array($details)) {
+            return new RedirectToUrl(url: self::text(value: $details['url'] ?? null));
+        }
+
+        if (!is_array($details) || ($details !== [] && array_is_list($details))) {
+            throw new MalformedResponseException('Stripe response field "' . $type . '" must be an object or null');
         }
 
         /** @var array<string, scalar|null> $safe */
@@ -321,13 +318,8 @@ final readonly class StripeResponseMapper
 
         foreach (array_keys($details) as $key) {
             if (
-                (
-                    is_string($details[$key])
-                    || is_int($details[$key])
-                    || is_float($details[$key])
-                    || is_bool($details[$key])
-                    || $details[$key] === null
-                )
+                is_string($key)
+                && (is_scalar($details[$key]) || $details[$key] === null)
                 && preg_match('/secret|token|key/i', $key) !== 1
             ) {
                 $safe[$key] = $details[$key];
@@ -337,28 +329,16 @@ final readonly class StripeResponseMapper
         return new UseSdk(sdkName: 'stripe', payload: $safe);
     }
 
-    /**
-     * @param array<string, mixed> $payload
-     */
-    private function paymentReference(array $payload, ?PaymentReference $fallback): PaymentReference
+    private function paymentReference(mixed $link, ?PaymentReference $fallback): PaymentReference
     {
-        if (isset($payload[StripeVocabulary::PAYMENT_INTENT]) && is_string($payload[StripeVocabulary::PAYMENT_INTENT])) {
-            $this->assertId(id: $payload[StripeVocabulary::PAYMENT_INTENT], prefix: StripeVocabulary::PAYMENT_INTENT_ID_PREFIX, name: 'Stripe PaymentIntent id');
+        $id = match (true) {
+            is_string($link) => $link,
+            is_array($link) && isset($link['id']) && is_string($link['id']) => $link['id'],
+            default => null,
+        };
 
-            return new PaymentReference(
-                provider: StripeProvider::get(),
-                id: $payload[StripeVocabulary::PAYMENT_INTENT],
-                kind: StripeVocabulary::PAYMENT_INTENT,
-            );
-        }
-
-        if (
-            isset($payload[StripeVocabulary::PAYMENT_INTENT])
-            && (is_array($payload[StripeVocabulary::PAYMENT_INTENT]) || $payload[StripeVocabulary::PAYMENT_INTENT] instanceof \stdClass)
-        ) {
-            $paymentObject = StripePayload::object(payload: $payload, key: StripeVocabulary::PAYMENT_INTENT);
-            $id = StripePayload::string(payload: $paymentObject, key: 'id');
-            $this->assertId(id: $id, prefix: StripeVocabulary::PAYMENT_INTENT_ID_PREFIX, name: 'Stripe PaymentIntent id');
+        if ($id !== null) {
+            self::assertId(id: $id, prefix: StripeVocabulary::PAYMENT_INTENT_ID_PREFIX, name: 'Stripe PaymentIntent id');
 
             return new PaymentReference(provider: StripeProvider::get(), id: $id, kind: StripeVocabulary::PAYMENT_INTENT);
         }
@@ -371,21 +351,36 @@ final readonly class StripeResponseMapper
     }
 
     /**
-     * @param array<string, mixed> $payload
-     * @return non-empty-string|null
+     * A field the schema guarantees; the check only narrows the type.
+     *
+     * @return non-empty-string
      */
-    private function optionalString(array $payload, string $key): ?string
+    private static function text(mixed $value): string
     {
-        return isset($payload[$key]) && is_string($payload[$key]) && $payload[$key] !== ''
-            ? $payload[$key]
-            : null;
+        if (!is_string($value) || $value === '') {
+            throw new MalformedResponseException('Stripe response field must be a non-empty string');
+        }
+
+        return $value;
     }
 
-    private function assertId(string $id, string $prefix, string $name): void
+    /**
+     * An optional text field; Stripe sends `null` or `""` for "none".
+     *
+     * @return non-empty-string|null
+     */
+    private function optionalText(mixed $value): ?string
     {
-        if (preg_match('/^' . preg_quote($prefix, '/') . '[A-Za-z0-9]+\z/', $id) !== 1 || strlen($id) > 255) {
-            throw new MalformedResponseException($name . ' has invalid format');
+        return is_string($value) && $value !== '' ? $value : null;
+    }
+
+    private static function integer(mixed $value): int
+    {
+        if (!is_int($value)) {
+            throw new MalformedResponseException('Stripe response field must be an integer');
         }
+
+        return $value;
     }
 
     private function nonNegativeHeader(ResponseInterface $response, string $name): ?int

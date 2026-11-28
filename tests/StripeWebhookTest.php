@@ -13,13 +13,16 @@ use Rasuvaeff\Payments\RefundState;
 use Rasuvaeff\Payments\UnsupportedWebhookEventException;
 use Rasuvaeff\Payments\ValidWebhook;
 use Rasuvaeff\Payments\WebhookInput;
+use Rasuvaeff\PaymentsStripe\Internal\StripeSchema;
 use Rasuvaeff\PaymentsStripe\Internal\StripeWebhookPayload;
 use Rasuvaeff\PaymentsStripe\StripeWebhookEventRecognizer;
 use Rasuvaeff\PaymentsStripe\StripeWebhookEventTypeExtractor;
 use Rasuvaeff\PaymentsStripe\StripeWebhookPayloadMapper;
 use Rasuvaeff\PaymentsStripe\StripeWebhookSecret;
 use Rasuvaeff\PaymentsStripe\StripeWebhookValidator;
+use Rasuvaeff\PropertyTesting\ArbitraryInterface;
 use Rasuvaeff\PropertyTesting\Classify;
+use Rasuvaeff\PropertyTesting\Gen;
 use Rasuvaeff\PropertyTesting\Property;
 use Testo\Assert;
 use Testo\Codecov\Covers;
@@ -316,17 +319,17 @@ final class StripeWebhookTest
     }
 
     /**
-     * A value the core value objects refuse (here a 256-byte status) is a
-     * malformed payload: terminal, acknowledged, never the bare
-     * `InvalidArgumentException` that releases the claim and gets 503.
+     * An oversized status is a malformed payload: terminal, acknowledged,
+     * never the bare `InvalidArgumentException` that releases the claim and
+     * gets 503.
      */
-    public function wrapsValueObjectErrorsAsMalformed(): void
+    public function refusesAnOversizedStatusAsMalformed(): void
     {
         $body = '{"id":"evt_1","created":1785686402,"type":"payment_intent.succeeded",'
             . '"data":{"object":{"id":"pi_1","status":"' . str_repeat('s', 256) . '"}}}';
 
         Expect::exception(MalformedResponseException::class)
-            ->withMessage('Stripe response contains a value the payment contract rejects: Observed raw status must not exceed 255 bytes');
+            ->withMessage('Stripe event PaymentIntent is malformed: $.status String length must be at most 255, got 256');
         (new StripeWebhookPayloadMapper())->map(
             input: $this->input(body: $body),
             type: new ProviderEventType(provider: $this->provider(), name: 'payment_intent.succeeded'),
@@ -450,7 +453,7 @@ final class StripeWebhookTest
         $body = '{"id":"evt_1","created":1785686402,"type":"payment_intent.succeeded","data":{"object":{"id":"xpi_1","status":"succeeded"}}}';
 
         Expect::exception(MalformedResponseException::class)
-            ->withMessage('Stripe PaymentIntent id has invalid format');
+            ->withMessage('Stripe event PaymentIntent is malformed: $.id String does not match the required pattern');
         (new StripeWebhookPayloadMapper())->map(
             input: $this->input(body: $body),
             type: new ProviderEventType(provider: $this->provider(), name: 'payment_intent.succeeded'),
@@ -462,7 +465,7 @@ final class StripeWebhookTest
         $body = '{"id":"evt_1","created":1785686402,"type":"refund.failed","data":{"object":{"id":"re_1","payment_intent":7,"status":"failed"}}}';
 
         Expect::exception(MalformedResponseException::class)
-            ->withMessage('Stripe refund webhook must reference a PaymentIntent');
+            ->withMessage('Stripe event refund is malformed: $.payment_intent Value does not match any of 2 schemas');
         (new StripeWebhookPayloadMapper())->map(
             input: $this->input(body: $body),
             type: new ProviderEventType(provider: $this->provider(), name: 'refund.failed'),
@@ -474,7 +477,7 @@ final class StripeWebhookTest
         $body = '{"id":"evt_1","created":1785686402,"type":"refund.failed","data":{"object":{"id":"re_1","payment_intent":[],"status":"failed"}}}';
 
         Expect::exception(MalformedResponseException::class)
-            ->withMessage('Stripe response field "payment_intent" must be an object or null');
+            ->withMessage('Stripe event refund is malformed: $.payment_intent Value does not match any of 2 schemas');
         (new StripeWebhookPayloadMapper())->map(
             input: $this->input(body: $body),
             type: new ProviderEventType(provider: $this->provider(), name: 'refund.failed'),
@@ -492,6 +495,54 @@ final class StripeWebhookTest
         );
 
         Assert::same(strlen($event->payment->id), 255);
+    }
+
+    /**
+     * Over any well-formed event body and any timestamp, a signature is
+     * accepted exactly when it covers the untouched bytes and the timestamp
+     * lies within the 300 s tolerance on either side; one changed byte or a
+     * timestamp one second outside the window is rejected.
+     */
+    #[Property(runs: 200)]
+    public function acceptsExactlyAnUntamperedBodyInsideTheTolerance(int $offset, bool $tamper): void
+    {
+        $event = Gen::draw(StripeSchema::event()->arbitrary());
+        $body = json_encode($event, JSON_THROW_ON_ERROR);
+        $timestamp = self::NOW + $offset;
+        $signed = $body;
+
+        if ($tamper) {
+            $position = Gen::draw(Gen::intBetween(0, strlen($body) - 1));
+            $signed[$position] = $body[$position] === 'a' ? 'b' : 'a';
+        }
+
+        $inside = abs($offset) <= 300;
+        Classify::cover($inside && !$tamper, 'accepted', 20.0);
+        Classify::cover(!$inside, 'outside tolerance', 20.0);
+        Classify::cover($tamper, 'tampered', 20.0);
+
+        $result = $this->validator()->validate(input: $this->input(
+            body: $signed,
+            signature: 't=' . $timestamp . ',v1=' . $this->signature(body: $body, timestamp: $timestamp),
+        ));
+
+        Assert::same($result instanceof ValidWebhook, $inside && !$tamper);
+    }
+
+    /** @return array<string, ArbitraryInterface> */
+    public static function acceptsExactlyAnUntamperedBodyInsideTheToleranceGenerators(): array
+    {
+        return ['offset' => Gen::intBetween(-600, 600), 'tamper' => Gen::bool()];
+    }
+
+    /** @return iterable<string, array{int, bool}> */
+    public static function acceptsExactlyAnUntamperedBodyInsideTheToleranceExamples(): iterable
+    {
+        yield 'upper edge' => [300, false];
+        yield 'one past the upper edge' => [301, false];
+        yield 'lower edge' => [-300, false];
+        yield 'one past the lower edge' => [-301, false];
+        yield 'tampered at now' => [0, true];
     }
 
     private function validator(): StripeWebhookValidator

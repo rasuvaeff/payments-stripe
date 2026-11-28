@@ -12,9 +12,9 @@ use Rasuvaeff\Payments\RefundReference;
 use Rasuvaeff\Payments\UnsupportedWebhookEventException;
 use Rasuvaeff\Payments\WebhookInput;
 use Rasuvaeff\Payments\WebhookPayloadMapperInterface;
-use Rasuvaeff\PaymentsStripe\Internal\StripePayload;
 use Rasuvaeff\PaymentsStripe\Internal\StripeProvider;
 use Rasuvaeff\PaymentsStripe\Internal\StripeResponseMapper;
+use Rasuvaeff\PaymentsStripe\Internal\StripeSchema;
 use Rasuvaeff\PaymentsStripe\Internal\StripeVocabulary;
 use Rasuvaeff\PaymentsStripe\Internal\StripeWebhookPayload;
 
@@ -25,8 +25,6 @@ use Rasuvaeff\PaymentsStripe\Internal\StripeWebhookPayload;
  */
 final readonly class StripeWebhookPayloadMapper implements WebhookPayloadMapperInterface
 {
-    private const int ID_MAXIMUM_LENGTH = 255;
-
     #[\Override]
     public function map(WebhookInput $input, ProviderEventType $type): ObservedPaymentEvent
     {
@@ -34,48 +32,66 @@ final readonly class StripeWebhookPayloadMapper implements WebhookPayloadMapperI
             throw new \InvalidArgumentException('Stripe webhook mapper requires the stripe provider');
         }
 
+        $payload = StripeWebhookPayload::decode(input: $input);
+        $this->assertOwnAccount(payload: $payload);
+        $event = StripeSchema::parse(schema: StripeSchema::event(), payload: $payload, what: 'event');
+
         try {
-            return $this->mapPayload(payload: StripeWebhookPayload::decode(input: $input), type: $type);
+            return $this->mapEvent(event: $event, type: $type);
         } catch (\InvalidArgumentException $exception) {
             throw StripeResponseMapper::malformed(exception: $exception);
         }
     }
 
     /**
-     * @param array<string, mixed> $payload
+     * @param array<string, mixed> $event
      */
-    private function mapPayload(array $payload, ProviderEventType $type): ObservedPaymentEvent
+    private function mapEvent(array $event, ProviderEventType $type): ObservedPaymentEvent
     {
-        $this->assertOwnAccount(payload: $payload);
-        $eventId = StripePayload::string(payload: $payload, key: 'id');
-        $this->assertId(id: $eventId, prefix: StripeVocabulary::EVENT_ID_PREFIX, name: 'Stripe event id');
-        $payloadType = StripePayload::string(payload: $payload, key: 'type');
+        /** @var array{id: non-empty-string, type: non-empty-string, created: int<0, max>, data: array{object: array<string, mixed>}} $event */
+        $eventId = $event['id'];
+        StripeResponseMapper::assertId(id: $eventId, prefix: StripeVocabulary::EVENT_ID_PREFIX, name: 'Stripe event id');
 
-        if ($payloadType !== $type->name) {
+        if ($event['type'] !== $type->name) {
             throw new MalformedResponseException('Stripe webhook type does not match the recognized event type');
         }
 
-        $occurredAt = StripeResponseMapper::timestamp(payload: $payload, key: 'created');
-        $object = StripePayload::object(
-            payload: StripePayload::object(payload: $payload, key: 'data'),
-            key: 'object',
-        );
+        $occurredAt = StripeResponseMapper::timestamp(timestamp: $event['created']);
+        $object = $event['data']['object'];
 
         if (str_starts_with($type->name, StripeVocabulary::PAYMENT_INTENT . '.')) {
-            return $this->paymentEvent(
-                eventId: $eventId,
+            /** @var array{id: non-empty-string, status: non-empty-string} $intent */
+            $intent = StripeSchema::parse(schema: StripeSchema::eventPaymentIntent(), payload: $object, what: 'event PaymentIntent');
+            StripeResponseMapper::assertId(id: $intent['id'], prefix: StripeVocabulary::PAYMENT_INTENT_ID_PREFIX, name: 'Stripe PaymentIntent id');
+
+            return new ObservedPaymentEvent(
+                providerEventId: $eventId,
                 type: $type,
-                object: $object,
+                payment: new PaymentReference(provider: StripeProvider::get(), id: $intent['id'], kind: StripeVocabulary::PAYMENT_INTENT),
+                state: StripeResponseMapper::paymentState(status: $intent['status']),
+                rawStatus: $intent['status'],
                 occurredAt: $occurredAt,
             );
         }
 
         if (str_starts_with($type->name, StripeVocabulary::REFUND . '.')) {
-            return $this->refundEvent(
-                eventId: $eventId,
+            /** @var array{id: non-empty-string, status?: non-empty-string|null, payment_intent?: non-empty-string|array{id: non-empty-string}|null} $refund */
+            $refund = StripeSchema::parse(schema: StripeSchema::eventRefund(), payload: $object, what: 'event refund');
+            StripeResponseMapper::assertId(id: $refund['id'], prefix: StripeVocabulary::REFUND_ID_PREFIX, name: 'Stripe refund id');
+            $status = $refund['status'] ?? 'pending';
+
+            return new ObservedPaymentEvent(
+                providerEventId: $eventId,
                 type: $type,
-                object: $object,
+                payment: new PaymentReference(
+                    provider: StripeProvider::get(),
+                    id: $this->paymentIntentId(link: $refund[StripeVocabulary::PAYMENT_INTENT] ?? null),
+                    kind: StripeVocabulary::PAYMENT_INTENT,
+                ),
+                state: StripeResponseMapper::refundState(status: $status),
+                rawStatus: $status,
                 occurredAt: $occurredAt,
+                refund: new RefundReference(provider: StripeProvider::get(), id: $refund['id'], kind: StripeVocabulary::REFUND),
             );
         }
 
@@ -83,77 +99,20 @@ final readonly class StripeWebhookPayloadMapper implements WebhookPayloadMapperI
     }
 
     /**
-     * @param array<string, mixed> $object
-     */
-    private function paymentEvent(
-        string $eventId,
-        ProviderEventType $type,
-        array $object,
-        \DateTimeImmutable $occurredAt,
-    ): ObservedPaymentEvent {
-        $paymentId = StripePayload::string(payload: $object, key: 'id');
-        $this->assertId(id: $paymentId, prefix: StripeVocabulary::PAYMENT_INTENT_ID_PREFIX, name: 'Stripe PaymentIntent id');
-        $status = StripePayload::string(payload: $object, key: 'status');
-
-        return new ObservedPaymentEvent(
-            providerEventId: $eventId,
-            type: $type,
-            payment: new PaymentReference(provider: StripeProvider::get(), id: $paymentId, kind: StripeVocabulary::PAYMENT_INTENT),
-            state: StripeResponseMapper::paymentState(status: $status),
-            rawStatus: $status,
-            occurredAt: $occurredAt,
-        );
-    }
-
-    /**
-     * @param array<string, mixed> $object
-     */
-    private function refundEvent(
-        string $eventId,
-        ProviderEventType $type,
-        array $object,
-        \DateTimeImmutable $occurredAt,
-    ): ObservedPaymentEvent {
-        $refundId = StripePayload::string(payload: $object, key: 'id');
-        $this->assertId(id: $refundId, prefix: StripeVocabulary::REFUND_ID_PREFIX, name: 'Stripe refund id');
-        $paymentId = $this->paymentIntentId(object: $object);
-        $status = StripePayload::nullableString(payload: $object, key: 'status') ?? 'pending';
-
-        return new ObservedPaymentEvent(
-            providerEventId: $eventId,
-            type: $type,
-            payment: new PaymentReference(provider: StripeProvider::get(), id: $paymentId, kind: StripeVocabulary::PAYMENT_INTENT),
-            state: StripeResponseMapper::refundState(status: $status),
-            rawStatus: $status,
-            occurredAt: $occurredAt,
-            refund: new RefundReference(provider: StripeProvider::get(), id: $refundId, kind: StripeVocabulary::REFUND),
-        );
-    }
-
-    /**
-     * @param array<string, mixed> $object
+     * @param non-empty-string|array{id: non-empty-string}|null $link
      * @return non-empty-string
      */
-    private function paymentIntentId(array $object): string
+    private function paymentIntentId(string|array|null $link): string
     {
-        if (isset($object[StripeVocabulary::PAYMENT_INTENT]) && is_string($object[StripeVocabulary::PAYMENT_INTENT])) {
-            $this->assertId(id: $object[StripeVocabulary::PAYMENT_INTENT], prefix: StripeVocabulary::PAYMENT_INTENT_ID_PREFIX, name: 'Stripe PaymentIntent id');
+        $id = is_array($link) ? $link['id'] : $link;
 
-            return $object[StripeVocabulary::PAYMENT_INTENT];
+        if ($id === null) {
+            throw new MalformedResponseException('Stripe refund webhook must reference a PaymentIntent');
         }
 
-        if (
-            isset($object[StripeVocabulary::PAYMENT_INTENT])
-            && (is_array($object[StripeVocabulary::PAYMENT_INTENT]) || $object[StripeVocabulary::PAYMENT_INTENT] instanceof \stdClass)
-        ) {
-            $paymentObject = StripePayload::object(payload: $object, key: StripeVocabulary::PAYMENT_INTENT);
-            $id = StripePayload::string(payload: $paymentObject, key: 'id');
-            $this->assertId(id: $id, prefix: StripeVocabulary::PAYMENT_INTENT_ID_PREFIX, name: 'Stripe PaymentIntent id');
+        StripeResponseMapper::assertId(id: $id, prefix: StripeVocabulary::PAYMENT_INTENT_ID_PREFIX, name: 'Stripe PaymentIntent id');
 
-            return $id;
-        }
-
-        throw new MalformedResponseException('Stripe refund webhook must reference a PaymentIntent');
+        return $id;
     }
 
     /**
@@ -178,16 +137,6 @@ final readonly class StripeWebhookPayloadMapper implements WebhookPayloadMapperI
             throw new UnsupportedWebhookEventException(
                 'Stripe webhook belongs to a connected account; Stripe Connect is not supported',
             );
-        }
-    }
-
-    /**
-     * @psalm-assert non-empty-string $id
-     */
-    private function assertId(string $id, string $prefix, string $name): void
-    {
-        if (preg_match('/^' . preg_quote($prefix, '/') . '[A-Za-z0-9]+\z/', $id) !== 1 || strlen($id) > self::ID_MAXIMUM_LENGTH) {
-            throw new MalformedResponseException($name . ' has invalid format');
         }
     }
 }

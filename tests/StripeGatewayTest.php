@@ -44,6 +44,10 @@ use Rasuvaeff\PaymentsTesting\CaptureGatewayAssertions;
 use Rasuvaeff\PaymentsTesting\ConfirmGatewayAssertions;
 use Rasuvaeff\PaymentsTesting\PaymentGatewayAssertions;
 use Rasuvaeff\PaymentsTesting\RefundGatewayAssertions;
+use Rasuvaeff\PropertyTesting\ArbitraryInterface;
+use Rasuvaeff\PropertyTesting\Classify;
+use Rasuvaeff\PropertyTesting\Gen;
+use Rasuvaeff\PropertyTesting\Property;
 use Rasuvaeff\Understudy\Arg;
 use Rasuvaeff\Understudy\Understudy;
 use Testo\Assert;
@@ -227,6 +231,7 @@ final class StripeGatewayTest
         Assert::same($form['amount'] ?? null, '500000');
         Assert::same($form['currency'] ?? null, 'isk');
         Assert::true($attempt->amount->equals(new Money(minorUnits: 5000, currency: 'ISK')));
+        Assert::true($attempt->capturedAmount?->equals(new Money(minorUnits: 5000, currency: 'ISK')) ?? false);
     }
 
     #[DataProvider('unrepresentableAmountProvider')]
@@ -264,6 +269,107 @@ final class StripeGatewayTest
             payment: $payment,
             amount: $kwd,
         ))];
+    }
+
+    /**
+     * Any caller key reaches Stripe verbatim as `Idempotency-Key` on every
+     * mutating call, and a create without one sends the key the core
+     * generated on the request (core 0.3), so a retry of the same request
+     * object is answered from the first.
+     */
+    #[Property(runs: 100)]
+    public function propagatesTheIdempotencyKeyVerbatim(string $key, string $operation): void
+    {
+        Classify::cover(strlen($key) > 108, 'longer than PayPal allows', 5.0);
+        $transport = $this->transportReturning(
+            $this->response('payment-intent-succeeded'),
+            $this->response('refund-succeeded'),
+        );
+        $gateway = $this->gateway(transport: $transport);
+
+        if ($operation === 'create') {
+            $gateway->createPayment(request: new CreatePaymentRequest(
+                operationId: new OperationId(value: 'op_key'),
+                amount: new Money(minorUnits: 100, currency: 'USD'),
+                paymentMethod: new PaymentMethodReference(id: 'pm_fixture'),
+                idempotencyKey: $key,
+            ));
+        } elseif ($operation === 'capture') {
+            $gateway->capturePayment(request: new CapturePaymentRequest(
+                operationId: new OperationId(value: 'op_key'),
+                payment: $this->paymentReference(),
+                idempotencyKey: $key,
+            ));
+        } elseif ($operation === 'confirm') {
+            $gateway->confirmPayment(request: new PaymentOperationRequest(
+                operationId: new OperationId(value: 'op_key'),
+                payment: $this->paymentReference(),
+                idempotencyKey: $key,
+            ));
+        } else {
+            $gateway->cancelPayment(request: new PaymentOperationRequest(
+                operationId: new OperationId(value: 'op_key'),
+                payment: $this->paymentReference(),
+                idempotencyKey: $key,
+            ));
+        }
+
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+        Assert::same($sent->last()->getHeaderLine('Idempotency-Key'), $key);
+    }
+
+    /** @return array<string, ArbitraryInterface> */
+    public static function propagatesTheIdempotencyKeyVerbatimGenerators(): array
+    {
+        return [
+            'key' => Gen::stringFrom('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.:', 1, 255),
+            'operation' => Gen::elements(['create', 'capture', 'confirm', 'cancel']),
+        ];
+    }
+
+    public function sendsTheGeneratedKeyOfACreateWithoutOne(): void
+    {
+        $transport = $this->transport('payment-intent-succeeded');
+        $request = $this->createRequest(operation: 'op_generated_key');
+        $this->gateway(transport: $transport)->createPayment(request: $request);
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+
+        Assert::same($sent->last()->getHeaderLine('Idempotency-Key'), $request->idempotencyKey);
+        Assert::same(preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/', $request->idempotencyKey), 1);
+    }
+
+    public function sendsNoKeyOnACaptureWithoutOne(): void
+    {
+        $transport = $this->transport('payment-intent-succeeded');
+        $this->gateway(transport: $transport)->capturePayment(request: new CapturePaymentRequest(
+            operationId: new OperationId(value: 'op_no_key'),
+            payment: $this->paymentReference(),
+        ));
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+
+        Assert::false($sent->last()->hasHeader('Idempotency-Key'));
+    }
+
+    /**
+     * Stripe reports what it has taken in `amount_received`; after a partial
+     * capture it is less than `amount` (review S-B2, core 0.3 field).
+     */
+    public function mapsTheCapturedAmountApartFromTheAuthorizedOne(): void
+    {
+        $payload = json_decode(Fixture::read(name: 'payment-intent-succeeded'), associative: true);
+        \assert(is_array($payload));
+        $payload['amount_received'] = 1000;
+        $attempt = $this->gateway(transport: $this->transportReturning(new Response(status: 200, body: json_encode($payload))))
+            ->retrievePayment(request: new RetrievePaymentRequest(operationId: new OperationId(value: 'op_partial'), payment: $this->paymentReference()));
+
+        Assert::true($attempt->amount->equals(new Money(minorUnits: 2599, currency: 'USD')));
+        Assert::true($attempt->capturedAmount?->equals(new Money(minorUnits: 1000, currency: 'USD')) ?? false);
+        Assert::null($this->gateway(transport: $this->transport('payment-intent-succeeded'))
+            ->retrievePayment(request: new RetrievePaymentRequest(operationId: new OperationId(value: 'op_absent'), payment: $this->paymentReference()))
+            ->capturedAmount);
     }
 
     public function reportsNoRateLimitRemainingBecauseStripeSendsNone(): void

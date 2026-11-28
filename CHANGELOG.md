@@ -42,8 +42,10 @@ Initial release. Requires PHP 8.3-8.5, `rasuvaeff/payments` `^0.3` and
 ### Behaviour worth knowing
 
 - `Money` is ISO 4217 minor units (core contract). ISK and UGX are sent x100
-  and read back /100 (`Money(5, 'ISK')` is `amount=500`); BHD, JOD, KWD, OMR
-  and TND amounts not divisible by 10 are refused before any request.
+  and read back /100 (`Money(5, 'ISK')` is `amount=500`); MGA, two-decimal in
+  ISO and zero-decimal at Stripe, is sent /100 and read back x100, and an
+  amount with a fraction of an ariary is refused before any request; BHD, JOD,
+  KWD, OMR and TND amounts not divisible by 10 are refused before any request.
 - A partial capture or refund reads the PaymentIntent first and refuses an
   amount in another currency before any money moves; a refund answered in a
   different currency raises `MalformedResponseException` naming the refund.

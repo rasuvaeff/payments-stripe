@@ -98,7 +98,9 @@ Gateway реализует `PaymentGatewayInterface`, `CaptureGatewayInterface`,
 Сверяйте собранное с `capturedAmount`.
 
 Частичный capture (`amount_to_capture`) и частичный refund (`amount`) Stripe
-принимает в валюте PaymentIntent, и поля валюты у них нет. Поэтому если задан
+принимает в валюте PaymentIntent: у capture поля валюты нет, а необязательный
+`currency` у refund относится только к рефандам без PaymentIntent (на баланс
+клиента), не к тем, что создаёт этот адаптер. Поэтому если задан
 `CapturePaymentRequest::$amount` или `CreateRefundRequest::$amount`, gateway
 сначала читает интент (`GET /v1/payment_intents/{id}`) и бросает
 `InvalidArgumentException` **до** отправки чего-либо, если валюта не совпадает:
@@ -110,16 +112,28 @@ Gateway реализует `PaymentGatewayInterface`, `CaptureGatewayInterface`,
 
 `Money::$minorUnits` — минорная единица ISO 4217 (контракт ядра). Для
 нескольких валют Stripe отступает от неё
-([Stripe: special cases](https://docs.stripe.com/currencies#special-cases),
-[three-decimal currencies](https://docs.stripe.com/currencies#three-decimal)),
+([Stripe: zero-decimal currencies and special cases](https://docs.stripe.com/currencies#zero-decimal)),
 и адаптер конвертирует:
 
 | Валюта | Экспонента ISO | `amount` у Stripe | Адаптер |
 |---|---|---|---|
 | ISK, UGX | 0 | двузначная (`500` = 5 ISK) | умножает на 100 при отправке и делит при чтении; сумма в ответе, не кратная 100, — `MalformedResponseException` |
+| MGA | 2 | без дробной части (`100` = 100 MGA) | сумму, не кратную 100, отвергает `InvalidArgumentException` до любого запроса; делит на 100 при отправке и умножает при чтении |
 | BHD, JOD, KWD, OMR, TND | 3 | трёхзначная, последняя цифра `0` | сумму, не кратную 10, отвергает `InvalidArgumentException` до любого запроса |
 | HUF, TWD | 2 | двузначная для платежей (правило кратности 100 — для выплат) | без изменений |
 | остальные | как ISO | как ISO | без изменений |
+
+Список — полная разность экспонент ISO 4217 и списка zero-decimal Stripe с
+особыми случаями; её закрепляет тест по обоим источникам, скопированным в
+`fixtures/currencies/stripe-amounts.json`. Две строки держатся не на живой
+проверке:
+
+- UGX стоит и в списке zero-decimal Stripe, *и* среди особых случаев («to
+  charge 5 UGX, provide 500»). Адаптер следует особому случаю, как для ISK;
+  перед боевыми платежами в UGX проверьте одним платежом в test mode.
+- Страница валют Stripe больше не описывает трёхзначные валюты; правило
+  «последняя цифра 0» взято из её прежнего раздела three-decimal. Отказ здесь —
+  безопасная сторона.
 
 Нулевую или слишком маленькую сумму отвергает Stripe; такой отказ приходит как
 `PaymentException`.

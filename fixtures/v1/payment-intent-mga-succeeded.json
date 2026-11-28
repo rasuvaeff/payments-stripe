@@ -1,0 +1,12 @@
+{
+    "id": "pi_fixtureMga",
+    "object": "payment_intent",
+    "amount": 100,
+    "amount_received": 100,
+    "currency": "mga",
+    "created": 1785686400,
+    "status": "succeeded",
+    "confirmation_method": "automatic",
+    "last_payment_error": null,
+    "next_action": null
+}

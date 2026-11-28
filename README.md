@@ -98,8 +98,9 @@ before a capture, less than `amount` after a partial one, `null` when the
 response omits it. Reconcile what was collected against `capturedAmount`.
 
 Stripe takes a partial capture (`amount_to_capture`) and a partial refund
-(`amount`) in the PaymentIntent's currency and has no currency field for
-either. So when `CapturePaymentRequest::$amount` or `CreateRefundRequest::$amount`
+(`amount`) in the PaymentIntent's currency: the capture has no currency field,
+and a refund's optional `currency` applies only to refunds without a
+PaymentIntent (customer balance), never to the one this adapter creates. So when `CapturePaymentRequest::$amount` or `CreateRefundRequest::$amount`
 is set, the gateway first reads the intent (`GET /v1/payment_intents/{id}`) and
 throws `InvalidArgumentException` **before** posting anything if the currency
 differs — a 1000 JPY refund on a USD payment would otherwise refund $10.00.
@@ -111,16 +112,28 @@ answers in a currency other than the requested one raises
 
 `Money::$minorUnits` is the ISO 4217 minor unit (core contract). Stripe
 deviates for a few currencies
-([Stripe: special cases](https://docs.stripe.com/currencies#special-cases),
-[three-decimal currencies](https://docs.stripe.com/currencies#three-decimal)),
+([Stripe: zero-decimal currencies and special cases](https://docs.stripe.com/currencies#zero-decimal)),
 and the adapter converts:
 
 | Currency | ISO exponent | Stripe `amount` | Adapter |
 |---|---|---|---|
 | ISK, UGX | 0 | two-decimal (`500` = 5 ISK) | multiplies by 100 on the way out, divides on the way back; a response amount not divisible by 100 is `MalformedResponseException` |
+| MGA | 2 | zero-decimal (`100` = 100 MGA) | refuses an amount not divisible by 100 with `InvalidArgumentException` before any request; divides by 100 on the way out, multiplies on the way back |
 | BHD, JOD, KWD, OMR, TND | 3 | three-decimal, last digit must be `0` | refuses an amount not divisible by 10 with `InvalidArgumentException` before any request |
 | HUF, TWD | 2 | two-decimal for charges (the divisible-by-100 rule is for payouts) | passes through |
 | everything else | as ISO | as ISO | passes through |
+
+The list is the full difference between ISO 4217 exponents and Stripe's
+zero-decimal list plus special cases, pinned by a test against both sources
+copied into `fixtures/currencies/stripe-amounts.json`. Two rows rest on less
+than a live check:
+
+- UGX is on Stripe's zero-decimal list *and* among the special cases ("to
+  charge 5 UGX, provide 500"). The adapter follows the special case, as for
+  ISK; confirm with one test-mode payment before charging UGX in production.
+- Stripe's currency page no longer documents three-decimal currencies; the
+  last-digit-zero rule comes from its former three-decimal section. Refusing is
+  the safe side of it.
 
 A zero or too-small amount is Stripe's to refuse; that refusal arrives as a
 `PaymentException`.

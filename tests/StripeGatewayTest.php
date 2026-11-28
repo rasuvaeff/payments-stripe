@@ -242,7 +242,7 @@ final class StripeGatewayTest
     }
 
     #[DataProvider('unrepresentableAmountProvider')]
-    public function refusesAnAmountStripeCannotRepresentBeforeAnyRequest(\Closure $call): void
+    public function refusesAnAmountStripeCannotRepresentBeforeAnyRequest(\Closure $call, string $message): void
     {
         $transport = Understudy::for(TransportInterface::class);
 
@@ -250,32 +250,62 @@ final class StripeGatewayTest
             $call($this->gateway(transport: $transport), $this->paymentReference());
             Assert::fail('Expected the amount to be refused');
         } catch (\InvalidArgumentException $exception) {
-            Assert::same($exception->getMessage(), 'Stripe accepts KWD amounts only in multiples of 10 minor units');
+            Assert::same($exception->getMessage(), $message);
         }
 
         verify(fn() => $transport->send(Arg::any()), times: 0);
     }
 
-    /** @return iterable<string, array{\Closure(StripeGateway, PaymentReference): mixed}> */
+    /** @return iterable<string, array{\Closure(StripeGateway, PaymentReference): mixed, string}> */
     public static function unrepresentableAmountProvider(): iterable
     {
-        $kwd = new Money(minorUnits: 5124, currency: 'KWD');
+        $amounts = [
+            'KWD' => [new Money(minorUnits: 5124, currency: 'KWD'), 'Stripe accepts KWD amounts only in multiples of 10 minor units'],
+            // MGA is two-decimal in ISO 4217 and zero-decimal at Stripe: a
+            // fraction of an ariary has no Stripe amount.
+            'MGA' => [new Money(minorUnits: 10050, currency: 'MGA'), 'Stripe charges MGA in whole units: minor units must be a multiple of 100'],
+        ];
 
-        yield 'create' => [static fn(StripeGateway $gateway): mixed => $gateway->createPayment(request: new CreatePaymentRequest(
-            operationId: new OperationId(value: 'op_kwd'),
-            amount: $kwd,
+        foreach ($amounts as $currency => [$money, $message]) {
+            yield $currency . ' create' => [static fn(StripeGateway $gateway): mixed => $gateway->createPayment(request: new CreatePaymentRequest(
+                operationId: new OperationId(value: 'op_refused'),
+                amount: $money,
+                paymentMethod: new PaymentMethodReference(id: 'pm_fixture'),
+            )), $message];
+            yield $currency . ' capture' => [static fn(StripeGateway $gateway, PaymentReference $payment): mixed => $gateway->capturePayment(request: new CapturePaymentRequest(
+                operationId: new OperationId(value: 'op_refused'),
+                payment: $payment,
+                amount: $money,
+            )), $message];
+            yield $currency . ' refund' => [static fn(StripeGateway $gateway, PaymentReference $payment): mixed => $gateway->createRefund(request: new CreateRefundRequest(
+                operationId: new OperationId(value: 'op_refused'),
+                payment: $payment,
+                amount: $money,
+            )), $message];
+        }
+    }
+
+    /**
+     * MGA is two-decimal in ISO 4217 but zero-decimal at Stripe: 100.00 MGA
+     * (`Money(10000, 'MGA')`) goes out as `amount=100`, and Stripe's 100
+     * comes back as 10000. Sent unconverted, Stripe would charge 10 000 MGA.
+     */
+    public function sendsAndReadsMgaInStripesZeroDecimalForm(): void
+    {
+        $transport = $this->transport('payment-intent-mga-succeeded');
+        $attempt = $this->gateway(transport: $transport)->createPayment(request: new CreatePaymentRequest(
+            operationId: new OperationId(value: 'op_mga'),
+            amount: new Money(minorUnits: 10000, currency: 'MGA'),
             paymentMethod: new PaymentMethodReference(id: 'pm_fixture'),
-        ))];
-        yield 'capture' => [static fn(StripeGateway $gateway, PaymentReference $payment): mixed => $gateway->capturePayment(request: new CapturePaymentRequest(
-            operationId: new OperationId(value: 'op_kwd'),
-            payment: $payment,
-            amount: $kwd,
-        ))];
-        yield 'refund' => [static fn(StripeGateway $gateway, PaymentReference $payment): mixed => $gateway->createRefund(request: new CreateRefundRequest(
-            operationId: new OperationId(value: 'op_kwd'),
-            payment: $payment,
-            amount: $kwd,
-        ))];
+        ));
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+        parse_str((string) $sent->last()->getBody(), $form);
+
+        Assert::same($form['amount'] ?? null, '100');
+        Assert::same($form['currency'] ?? null, 'mga');
+        Assert::true($attempt->amount->equals(new Money(minorUnits: 10000, currency: 'MGA')));
+        Assert::true($attempt->capturedAmount?->equals(new Money(minorUnits: 10000, currency: 'MGA')) ?? false);
     }
 
     /**

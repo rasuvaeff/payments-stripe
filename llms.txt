@@ -12,7 +12,9 @@ runtime), PSR-18/PSR-17 (only via factories), and a PSR-20 clock.
 
 - Money is non-negative integer ISO 4217 minor units plus an uppercase ISO
   currency. ISK/UGX are sent x100 and read /100 (Stripe keeps them
-  two-decimal); BHD/JOD/KWD/OMR/TND amounts not divisible by 10 throw
+  two-decimal); MGA (ISO two-decimal, Stripe zero-decimal) is sent /100 and
+  read x100, an amount not divisible by 100 throws `InvalidArgumentException`
+  before any request; BHD/JOD/KWD/OMR/TND amounts not divisible by 10 throw
   `InvalidArgumentException` before any request.
 - `PaymentAttempt::$capturedAmount` = Stripe `amount_received` (null if absent);
   `amount` stays the authorized amount.
@@ -64,8 +66,8 @@ endpoint and pinned API version.
 A capture or refund with an explicit `amount` first reads the intent
 (`GET /v1/payment_intents/{id}`, one extra call) and throws
 `InvalidArgumentException` before posting when the amount's currency differs
-from the intent's: Stripe takes these amounts in the intent's currency and has
-no currency field for them. Without an amount there is no extra call. A refund
+from the intent's: Stripe takes these amounts in the intent's currency (a
+refund's optional `currency` is for refunds without a PaymentIntent). Without an amount there is no extra call. A refund
 answered in another currency than requested raises `MalformedResponseException`.
 
 `ConfirmOnClient` (a `NextAction`) exposes `->clientSecret()` when the intent

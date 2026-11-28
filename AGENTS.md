@@ -67,8 +67,11 @@ make release-check
 
 - Money is integer ISO 4217 minor units. Never use floats or assume two
   decimal places. Every amount crosses `Internal\StripeAmount`: ISK/UGX x100 out
-  and /100 in, BHD/JOD/KWD/OMR/TND refused unless divisible by 10. A new
-  currency rule goes there, with a row in the README table.
+  and /100 in, MGA /100 out (refused unless divisible by 100) and x100 in,
+  BHD/JOD/KWD/OMR/TND refused unless divisible by 10. A new currency rule goes
+  there, with a row in the README table. `StripeAmountTest` checks it against
+  `fixtures/currencies/stripe-amounts.json` (ISO 4217 + Stripe's page copied as
+  data): refresh that file from the sources, never from `src/`.
 - Stripe objects are parsed by `Internal\StripeSchema` (`rasuvaeff/schema`,
   unknown keys stripped). Text bounds equal the byte caps of the core value
   objects, so a parsed value never trips one; the mapper properties draw from

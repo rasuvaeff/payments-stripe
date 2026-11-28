@@ -300,9 +300,9 @@ final readonly class StripeGateway implements
 
     /**
      * Stripe takes `amount_to_capture` and a refund `amount` in the currency
-     * of the PaymentIntent and accepts no currency of its own for either
-     * (https://docs.stripe.com/api/payment_intents/capture,
-     * https://docs.stripe.com/api/refunds/create). An amount in another
+     * of the PaymentIntent (https://docs.stripe.com/api/payment_intents/capture,
+     * https://docs.stripe.com/api/refunds/create; a refund's optional
+     * `currency` is for refunds without a PaymentIntent). An amount in another
      * currency would move money in the payment's currency — 1000 JPY asked,
      * $10.00 refunded — so the intent is read first and a mismatch is refused
      * before anything is posted. A currency never changes after the intent is

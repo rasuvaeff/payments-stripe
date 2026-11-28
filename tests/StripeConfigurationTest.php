@@ -89,6 +89,15 @@ final class StripeConfigurationTest
     {
         Assert::same((new StripeGatewayConfig(apiVersion: '2026-08-26.dahlia'))->apiVersion, '2026-08-26.dahlia');
 
+        foreach (['not-a-date.dahlia' => 'Invalid Stripe API version', '2026-09-30.notdahlia' => 'is not of the dahlia series'] as $version => $message) {
+            try {
+                new StripeGatewayConfig(apiVersion: $version);
+                Assert::fail('Expected ' . $version . ' to be refused');
+            } catch (\InvalidArgumentException $exception) {
+                Assert::string($exception->getMessage())->contains($message);
+            }
+        }
+
         Expect::exception(\InvalidArgumentException::class)->withMessage(
             'Stripe API version 2026-09-30.endive is not of the dahlia series this adapter maps; '
             . 'a different Stripe API series needs a different version of rasuvaeff/payments-stripe',

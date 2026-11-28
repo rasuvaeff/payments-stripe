@@ -377,7 +377,7 @@ final class StripeWebhookTest
      * error: rejected with a message that says so, never mapped by guess.
      */
     #[DataProvider('eventApiVersionProvider')]
-    public function checksTheEventApiVersionSeries(?string $apiVersion, bool $accepted): void
+    public function checksTheEventApiVersionSeries(string|int|null $apiVersion, bool $accepted): void
     {
         $body = '{"id":"evt_version","created":1785686402,"api_version":' . json_encode($apiVersion) . ',"type":"payment_intent.succeeded",'
             . '"data":{"object":{"id":"pi_version","status":"succeeded","amount":2599,"currency":"usd"}}}';
@@ -399,9 +399,11 @@ final class StripeWebhookTest
         $map();
     }
 
-    /** @return iterable<string, array{?string, bool}> */
+    /** @return iterable<string, array{string|int|null, bool}> */
     public static function eventApiVersionProvider(): iterable
     {
+        yield 'not a string (ignored, as absent)' => [20260729, true];
+        yield 'series name without its dot' => ['2026-09-30.notdahlia', false];
         yield 'pinned' => ['2026-07-29.dahlia', true];
         yield 'later dahlia' => ['2026-08-26.dahlia', true];
         yield 'absent (legacy event)' => [null, true];

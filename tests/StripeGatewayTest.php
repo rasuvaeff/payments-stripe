@@ -14,6 +14,7 @@ use Rasuvaeff\Payments\CreatePaymentRequest;
 use Rasuvaeff\Payments\CreateRefundRequest;
 use Rasuvaeff\Payments\CustomerReference;
 use Rasuvaeff\Payments\FormRequestBuilder;
+use Rasuvaeff\Payments\IdempotencyConflictException;
 use Rasuvaeff\Payments\JsonResponseDecoder;
 use Rasuvaeff\Payments\Money;
 use Rasuvaeff\Payments\OperationId;
@@ -411,6 +412,49 @@ final class StripeGatewayTest
     }
 
     /**
+     * The capture contract of payments-testing: a Succeeded capture reports
+     * exactly the requested amount, a Pending or Failed one nothing, any
+     * other state at most the requested amount in the same currency. Stripe's
+     * `amount_received` after `POST /capture` satisfies it in each state a
+     * capture can end in.
+     */
+    #[DataProvider('captureOutcomeProvider')]
+    public function satisfiesTheCaptureContractInEveryOutcome(string $status, int $received, ?int $requested, PaymentState $state): void
+    {
+        $payload = json_decode(Fixture::read(name: 'payment-intent-succeeded'), associative: true);
+        \assert(is_array($payload));
+        $payload['status'] = $status;
+        $payload['amount_received'] = $received;
+        $responses = [new Response(status: 200, body: (string) json_encode($payload))];
+
+        if ($requested !== null) {
+            array_unshift($responses, $this->response(fixture: 'payment-intent-succeeded'));
+        }
+
+        $attempt = CaptureGatewayAssertions::assertCapturePayment(
+            gateway: $this->gateway(transport: $this->transportReturning(...$responses)),
+            request: new CapturePaymentRequest(
+                operationId: new OperationId(value: 'op_capture_' . $status),
+                payment: $this->paymentReference(),
+                amount: $requested === null ? null : new Money(minorUnits: $requested, currency: 'USD'),
+                idempotencyKey: 'idem_capture_' . $status,
+            ),
+        );
+
+        Assert::same($attempt->state, $state);
+        Assert::same($attempt->capturedAmount?->minorUnits, $received);
+    }
+
+    /** @return iterable<string, array{string, int, ?int, PaymentState}> */
+    public static function captureOutcomeProvider(): iterable
+    {
+        yield 'full capture' => ['succeeded', 2599, null, PaymentState::Succeeded];
+        yield 'partial capture' => ['succeeded', 1000, 1000, PaymentState::Succeeded];
+        yield 'processing' => ['processing', 0, 1000, PaymentState::Processing];
+        yield 'canceled' => ['canceled', 0, null, PaymentState::Canceled];
+    }
+
+    /**
      * `capturedAmount` is the gross captured amount: Stripe's
      * `amount_received` does not fall when the payment is refunded, and the
      * adapter does not subtract refunds either — a refunded payment was
@@ -444,6 +488,38 @@ final class StripeGatewayTest
             Assert::same($exception->details['payment_intent'] ?? null, 'pi_declined');
             Assert::same($exception->details['decline_code'] ?? null, 'insufficient_funds');
         }
+    }
+
+    /**
+     * Stripe answers a key reused with other parameters with
+     * `idempotency_error`, and a key whose first request is still running
+     * with 409 `idempotency_key_in_use` — the core classifies both as
+     * `IdempotencyConflictException`, and only the code tells the retryable
+     * one apart. The adapter passes Stripe's error through unchanged.
+     */
+    #[DataProvider('idempotencyConflictProvider')]
+    public function surfacesStripeIdempotencyConflicts(int $status, string $body, ?string $code, ?string $type): void
+    {
+        $transport = $this->transportReturning(new Response(status: $status, body: $body));
+
+        try {
+            $this->gateway(transport: $transport)->capturePayment(request: new CapturePaymentRequest(
+                operationId: new OperationId(value: 'op_capture_conflict'),
+                payment: $this->paymentReference(),
+                idempotencyKey: 'idem_capture_conflict',
+            ));
+            Assert::fail('Expected the idempotency conflict to be raised');
+        } catch (IdempotencyConflictException $exception) {
+            Assert::same($exception->providerCode, $code);
+            Assert::same($exception->providerType, $type);
+        }
+    }
+
+    /** @return iterable<string, array{int, string, ?string, ?string}> */
+    public static function idempotencyConflictProvider(): iterable
+    {
+        yield 'key reused with other parameters' => [400, '{"error":{"type":"idempotency_error","message":"Keys for idempotent requests can only be used with the same parameters they were first used with."}}', null, 'idempotency_error'];
+        yield 'first request still running' => [409, '{"error":{"type":"invalid_request_error","code":"idempotency_key_in_use","message":"There is currently another in-progress request using this Idempotent Key."}}', 'idempotency_key_in_use', 'invalid_request_error'];
     }
 
     public function reportsNoRateLimitRemainingBecauseStripeSendsNone(): void

@@ -20,6 +20,11 @@ runtime), PSR-18/PSR-17 (only via factories), and a PSR-20 clock.
   gross: refunds never reduce it; `amount` stays the authorized amount.
 - A create without `idempotencyKey` sends the UUID the core generated;
   capture/confirm/cancel/refund send `Idempotency-Key` only when set.
+- Stripe saves the first response for a key, errors included: a corrected
+  request needs a new key. `IdempotencyConflictException` with `providerType`
+  `idempotency_error` = key reused with other parameters (caller bug); with
+  `providerCode` `idempotency_key_in_use` (409) = first request still running,
+  retry later with the same key.
 - `ConfirmationMethod::Manual` + `pm_`: confirm with `confirmPayment()` (no
   `ConfirmOnClient`). `Manual` without a payment method throws before any
   request.

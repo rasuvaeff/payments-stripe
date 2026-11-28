@@ -23,6 +23,7 @@ use Rasuvaeff\Payments\PaymentOperationRequest;
 use Rasuvaeff\Payments\PaymentProvider;
 use Rasuvaeff\Payments\PaymentReference;
 use Rasuvaeff\Payments\PaymentState;
+use Rasuvaeff\Payments\ProviderDeclinedException;
 use Rasuvaeff\Payments\RedirectToUrl;
 use Rasuvaeff\Payments\RefundReason;
 use Rasuvaeff\Payments\RefundReference;
@@ -377,6 +378,24 @@ final class StripeGatewayTest
         Assert::null($this->gateway(transport: $this->transportReturning(new Response(status: 200, body: json_encode($payload))))
             ->retrievePayment(request: new RetrievePaymentRequest(operationId: new OperationId(value: 'op_absent'), payment: $this->paymentReference()))
             ->capturedAmount);
+    }
+
+    /**
+     * A card declined while a create was confirming: Stripe answers 402 and
+     * the intent exists. Its id and the decline code reach the caller, so the
+     * same intent can be retried instead of creating a second one.
+     */
+    public function keepsTheIntentOfADeclinedConfirmingCreate(): void
+    {
+        $transport = $this->transportReturning(new Response(status: 402, body: '{"error":{"type":"card_error","code":"card_declined","decline_code":"insufficient_funds","message":"Your card has insufficient funds.","payment_intent":{"id":"pi_declined","status":"requires_payment_method"}}}'));
+
+        try {
+            $this->gateway(transport: $transport)->createPayment(request: $this->createRequest(operation: 'op_declined'));
+            Assert::fail('Expected the decline to be raised');
+        } catch (ProviderDeclinedException $exception) {
+            Assert::same($exception->details['payment_intent'] ?? null, 'pi_declined');
+            Assert::same($exception->details['decline_code'] ?? null, 'insufficient_funds');
+        }
     }
 
     public function reportsNoRateLimitRemainingBecauseStripeSendsNone(): void

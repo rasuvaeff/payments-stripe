@@ -28,7 +28,8 @@ Initial release. Requires PHP 8.3-8.5, `rasuvaeff/payments` `^0.3` and
 - `ConfirmationMethod::Manual` with a `pm_` method creates the intent
   unconfirmed and `confirmPayment()` confirms it server-side; `Manual` in the
   deferred flow is refused before any request.
-- `PaymentAttempt::$capturedAmount` from `amount_received`.
+- `PaymentAttempt::$capturedAmount` from `amount_received`: the gross captured
+  amount, which refunds do not reduce.
 - Exact-body webhook validation (`StripeWebhookValidator`: HMAC-SHA256 over
   `timestamp.rawBody`, constant-time comparison, PSR-20 clock, tolerance
   1-86400 seconds, default 300) and sanitized

@@ -411,6 +411,24 @@ final class StripeGatewayTest
     }
 
     /**
+     * `capturedAmount` is the gross captured amount: Stripe's
+     * `amount_received` does not fall when the payment is refunded, and the
+     * adapter does not subtract refunds either — a refunded payment was
+     * still collected.
+     */
+    public function keepsTheGrossCapturedAmountAfterARefund(): void
+    {
+        $payload = json_decode(Fixture::read(name: 'payment-intent-succeeded'), associative: true);
+        \assert(is_array($payload));
+        $payload['latest_charge'] = ['id' => 'ch_refunded', 'object' => 'charge', 'amount_refunded' => 2599, 'refunded' => true];
+        $attempt = $this->gateway(transport: $this->transportReturning(new Response(status: 200, body: json_encode($payload))))
+            ->retrievePayment(request: new RetrievePaymentRequest(operationId: new OperationId(value: 'op_refunded'), payment: $this->paymentReference()));
+
+        Assert::same($attempt->state, PaymentState::Succeeded);
+        Assert::true($attempt->capturedAmount?->equals(new Money(minorUnits: 2599, currency: 'USD')) ?? false);
+    }
+
+    /**
      * A card declined while a create was confirming: Stripe answers 402 and
      * the intent exists. Its id and the decline code reach the caller, so the
      * same intent can be retried instead of creating a second one.

@@ -16,8 +16,8 @@ runtime), PSR-18/PSR-17 (only via factories), and a PSR-20 clock.
   read x100, an amount not divisible by 100 throws `InvalidArgumentException`
   before any request; BHD/JOD/KWD/OMR/TND amounts not divisible by 10 throw
   `InvalidArgumentException` before any request.
-- `PaymentAttempt::$capturedAmount` = Stripe `amount_received` (null if absent);
-  `amount` stays the authorized amount.
+- `PaymentAttempt::$capturedAmount` = Stripe `amount_received` (null if absent),
+  gross: refunds never reduce it; `amount` stays the authorized amount.
 - A create without `idempotencyKey` sends the UUID the core generated;
   capture/confirm/cancel/refund send `Idempotency-Key` only when set.
 - `ConfirmationMethod::Manual` + `pm_`: confirm with `confirmPayment()` (no

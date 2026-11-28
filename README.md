@@ -101,7 +101,9 @@ The gateway implements `PaymentGatewayInterface`, `CaptureGatewayInterface`,
 `PaymentAttempt::$amount` is the amount the intent was created (authorized)
 for; `PaymentAttempt::$capturedAmount` is Stripe's `amount_received` — zero
 before a capture, less than `amount` after a partial one, `null` when the
-response omits it. Reconcile what was collected against `capturedAmount`.
+response omits it. It is the gross captured amount: refunds never reduce it
+(Stripe's `amount_received` does not fall either). Reconcile what was
+collected against `capturedAmount` and refunds against `RefundAttempt`.
 
 Stripe takes a partial capture (`amount_to_capture`) and a partial refund
 (`amount`) in the PaymentIntent's currency: the capture has no currency field,

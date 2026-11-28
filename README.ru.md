@@ -101,8 +101,10 @@ Gateway реализует `PaymentGatewayInterface`, `CaptureGatewayInterface`,
 
 `PaymentAttempt::$amount` — сумма, на которую интент создан (авторизован);
 `PaymentAttempt::$capturedAmount` — `amount_received` Stripe: ноль до capture,
-меньше `amount` после частичного, `null`, если ответ поля не содержит.
-Сверяйте собранное с `capturedAmount`.
+меньше `amount` после частичного, `null`, если ответ поля не содержит. Это
+захваченная сумма брутто: рефанды её не уменьшают (`amount_received` у Stripe
+тоже не падает). Сверяйте собранное с `capturedAmount`, а возвраты — с
+`RefundAttempt`.
 
 Частичный capture (`amount_to_capture`) и частичный refund (`amount`) Stripe
 принимает в валюте PaymentIntent: у capture поля валюты нет, а необязательный

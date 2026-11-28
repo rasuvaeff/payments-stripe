@@ -61,7 +61,7 @@ final class StripeSchema
                 Schema::object([
                     'type' => Schema::string()->regex('^[a-z][a-z0-9_]*$')->max(63),
                 ], unknown: Unknown::Passthrough)->refine(
-                    static fn(array $action): bool => ($action['type'] ?? null) !== 'redirect_to_url',
+                    static fn(array $action): bool => $action['type'] !== 'redirect_to_url',
                     'A redirect_to_url action needs a valid redirect_to_url.url',
                 ),
             ]))->optional(),

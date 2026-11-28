@@ -13,8 +13,8 @@
     // the whole mutation run (result, 2026-11-03). Benchmarks mutate nothing and kill nothing.
     "testFrameworkOptions": "--suite=Unit",
     // Measured 2026-11-28 with --with-uncovered, pcov, zend.assertions=-1:
-    // overall MSI 87.03% (42 escaped, 47 not covered). The gate stays at the
-    // template's 85 with a 2 pp margin; raise it as the escapes are killed.
+    // overall MSI 88.12% (660 killed, 42 escaped, 47 not covered). The gate stays at the
+    // template's 85 with a 3 pp margin; raise it as the escapes are killed.
     "minMsi": 85,
     "mutators": {
         "@default": true,

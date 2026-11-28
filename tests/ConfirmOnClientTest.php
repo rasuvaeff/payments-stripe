@@ -44,11 +44,26 @@ final class ConfirmOnClientTest
     {
         $action = new ConfirmOnClient(clientSecret: 'pi_fixture_secret_test');
 
-        Assert::same($action->__debugInfo(), ['clientSecret' => '[REDACTED]']);
+        Assert::same($action->__debugInfo(), ["\0" . ConfirmOnClient::class . "\0clientSecret" => '[REDACTED]']);
         Assert::same($action->clientSecret(), 'pi_fixture_secret_test');
 
         Expect::exception(\LogicException::class);
         serialize($action);
+    }
+
+    /**
+     * Symfony VarDumper overlays `__debugInfo()` on an `(array)` cast: only a
+     * key naming the private property replaces it, any other key is shown
+     * beside the clear value.
+     */
+    public function debugInfoOverridesEveryPropertyTheCastExposes(): void
+    {
+        $action = new ConfirmOnClient(clientSecret: 'pi_fixture_secret_test');
+        $cast = (array) $action;
+
+        Assert::same(array_keys($action->__debugInfo()), array_keys($cast));
+        Assert::false(str_contains(var_export(array_replace($cast, $action->__debugInfo()), return: true), 'pi_fixture_secret_test'));
+        Assert::false(str_contains(print_r($action, return: true), 'pi_fixture_secret_test'));
     }
 
     public function acceptsTheBoundaryLengths(): void

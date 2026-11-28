@@ -63,6 +63,9 @@ make release-check
   state, and never over a more specific `next_action`.
 - **Secret carriers redact dumps.** `StripeCredentials`, `StripeWebhookSecret`
   and `ConfirmOnClient` define `__debugInfo()` and refuse `__serialize()`.
+  `__debugInfo()` keys are the mangled private-property names
+  (`"\0" . self::class . "\0prop"`): Symfony VarDumper overlays them on an
+  `(array)` cast, and a plain key would leave the clear value beside the mask.
   `#[\SensitiveParameter]` covers stack traces only — keep both.
 
 - Money is integer ISO 4217 minor units. Never use floats or assume two

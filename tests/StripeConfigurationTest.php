@@ -162,16 +162,46 @@ final class StripeConfigurationTest
         $carrier->__unserialize(['smuggled' => 'value']);
     }
 
+    /**
+     * Symfony VarDumper (`dump()`, `dd()`, the debug toolbar) reads the object
+     * through an `(array)` cast and then overlays `__debugInfo()`: a key that
+     * names the private property replaces it, any other key is added beside
+     * it. So every property the cast exposes must come back from
+     * `__debugInfo()` under its own mangled name, redacted — and `print_r()`
+     * and `var_dump()` still show no secret.
+     */
+    #[DataProvider('secretValueProvider')]
+    public function debugInfoOverridesEveryPropertyTheCastExposes(object $carrier, string $secret): void
+    {
+        $cast = (array) $carrier;
+        $overlaid = array_replace($cast, $carrier->__debugInfo());
+
+        Assert::same(array_keys($carrier->__debugInfo()), array_keys($cast));
+        Assert::false(str_contains(var_export($overlaid, return: true), $secret));
+        Assert::false(str_contains(print_r($carrier, return: true), $secret));
+        ob_start();
+        var_dump($carrier);
+        Assert::false(str_contains((string) ob_get_clean(), $secret));
+        Assert::same(json_encode($carrier), '{}');
+    }
+
+    /** @return iterable<string, array{object, non-empty-string}> */
+    public static function secretValueProvider(): iterable
+    {
+        yield 'api credentials' => [new StripeCredentials(secretKey: 'sk_test_fixture'), 'sk_test_fixture'];
+        yield 'webhook secret' => [new StripeWebhookSecret(value: 'whsec_fixture'), 'whsec_fixture'];
+    }
+
     /** @return iterable<string, array{object, array<string, string>}> */
     public static function secretCarrierProvider(): iterable
     {
         yield 'api credentials' => [
             new StripeCredentials(secretKey: 'sk_test_fixture'),
-            ['secretKey' => '[REDACTED]'],
+            ["\0" . StripeCredentials::class . "\0secretKey" => '[REDACTED]'],
         ];
         yield 'webhook secret' => [
             new StripeWebhookSecret(value: 'whsec_fixture'),
-            ['value' => '[REDACTED]'],
+            ["\0" . StripeWebhookSecret::class . "\0value" => '[REDACTED]'],
         ];
     }
 

@@ -51,8 +51,10 @@ runtime), PSR-18/PSR-17 (only via factories), and a PSR-20 clock.
   `UnsupportedWebhookEventException` for any event carrying `account` — a
   connected account's event is not this merchant's.
 - `StripeCredentials`, `StripeWebhookSecret` and `ConfirmOnClient` redact
-  `__debugInfo()` and refuse `__serialize()`; `#[\SensitiveParameter]` covers
-  stack traces only.
+  `__debugInfo()` (under the mangled private-property key, so Symfony
+  VarDumper replaces the value instead of showing it beside the mask) and
+  refuse `__serialize()`; `#[\SensitiveParameter]` covers stack traces only;
+  `var_export()`/`(array)` are not covered.
 
 ## API
 

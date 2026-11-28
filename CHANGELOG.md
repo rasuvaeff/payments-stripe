@@ -70,6 +70,10 @@ Initial release. Requires PHP 8.3-8.5, `rasuvaeff/payments` `^0.3` and
   this package models a single merchant, and mapping one would attach a
   foreign account's payment to this merchant's order.
 - `StripeCredentials`, `StripeWebhookSecret` and `ConfirmOnClient` hide their
-  secret from `__debugInfo()` and refuse serialization; the client secret sits
+  secret from `__debugInfo()` and refuse serialization. `__debugInfo()` returns
+  the private property under its mangled name, so Symfony VarDumper
+  (`dump()`/`dd()`, which overlays it on an `(array)` cast) shows the redacted
+  value in place of the real one instead of beside it (checked with
+  var-dumper 8.2); the client secret sits
   behind `ConfirmOnClient::clientSecret()`, so `json_encode()` of an attempt
   does not carry it.

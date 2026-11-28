@@ -330,7 +330,10 @@ $processor = StripeWebhookProcessorFactory::create(
   `ConfirmOnClient` помогают: каждый скрывает значение из `__debugInfo()` и
   запрещает `__serialize()`, потому что `#[\SensitiveParameter]` редактирует
   только stack trace — но не `var_dump()`, не дампер страницы ошибки и не дамп
-  контейнера.
+  контейнера. `var_dump()`, `print_r()` и Symfony VarDumper (`dump()`/`dd()`,
+  проверено на 8.2) показывают `[REDACTED]`; `var_export()`, приведение
+  `(array)` и дампер, который не смотрит на `__debugInfo()`, читают приватное
+  свойство напрямую — к этим объектам их не применять.
 - События, принадлежащие подключённому аккаунту, отвергаются, а не маппятся —
   см. «Stripe Connect не поддерживается» выше.
 - `client_secret` PaymentIntent безопасен только для браузера покупателя и

@@ -328,7 +328,10 @@ $processor = StripeWebhookProcessorFactory::create(
   them. `StripeCredentials`, `StripeWebhookSecret` and `ConfirmOnClient` help:
   each hides its value from `__debugInfo()` and refuses `__serialize()`, because
   `#[\SensitiveParameter]` redacts stack traces only — not a `var_dump()`, an
-  error-page dumper or a container dump.
+  error-page dumper or a container dump. `var_dump()`, `print_r()` and Symfony
+  VarDumper (`dump()`/`dd()`, checked with 8.2) show `[REDACTED]`;
+  `var_export()`, an `(array)` cast and a dumper that ignores `__debugInfo()`
+  read the private property directly — do not use them on these objects.
 - Webhook events belonging to a connected account are refused rather than
   mapped; see *Stripe Connect is not supported* above.
 - The PaymentIntent `client_secret` is safe for the customer's browser and

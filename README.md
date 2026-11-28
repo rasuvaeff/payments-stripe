@@ -187,9 +187,12 @@ Pass redirect-capable methods through the deferred flow instead.
   intent already created: the `ProviderDeclinedException` carries its id in
   `details['payment_intent']` and the `decline_code`. Attach a new payment
   method to that intent instead of creating a second one.
-- Stripe saves the first response for a key once the endpoint starts,
-  errors included, and answers a retry with the same key from it: a request
-  corrected after a refusal needs a new key. A key reused with other
+- Stripe saves the first response for a key once the endpoint starts
+  executing, errors included (a decline, a refused refund), and answers a
+  retry with the same key from it: a request corrected after such a refusal
+  needs a new key. A request that failed parameter validation, or met a
+  concurrent request with the same key, saves nothing and can be retried with
+  the same key. A key reused with other
   parameters raises `IdempotencyConflictException` (`providerType`
   `idempotency_error`) — a caller bug, do not retry it. The same exception
   with `providerCode` `idempotency_key_in_use` (HTTP 409) means the first

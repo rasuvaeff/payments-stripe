@@ -46,9 +46,37 @@ final class StripeWebhookProcessorFactoryTest
         Understudy::unused($client);
     }
 
-    private function input(): WebhookInput
+    /**
+     * An endpoint on another API series is a configuration fault, identical
+     * on every redelivery. It must stay loud and retryable: a 204 (rejected
+     * or unsupported) would make Stripe drop every payment event of a
+     * misconfigured endpoint for good. The pipeline lets it escape, the HTTP
+     * layer answers 5xx, and Stripe redelivers once the endpoint is fixed.
+     */
+    public function leavesAnEventOfAnotherApiSeriesRetryable(): void
     {
-        $rawBody = Fixture::read(name: 'webhook-payment-intent-succeeded');
+        $queue = new RecordingQueue();
+        $processor = StripeWebhookProcessorFactory::create(
+            secret: new StripeWebhookSecret(value: 'whsec_test'),
+            clock: new FixedClock(time: new \DateTimeImmutable('@' . self::NOW)),
+            eventStore: new InMemoryEventStore(),
+            eventAcceptance: new QueuedAcceptance(queue: $queue),
+        );
+        $body = str_replace('2026-07-29.dahlia', '2026-09-30.endive', Fixture::read(name: 'webhook-payment-intent-succeeded'));
+
+        try {
+            $processor->process(input: $this->input(rawBody: $body));
+            Assert::fail('Expected the series mismatch to escape the pipeline');
+        } catch (\LogicException $exception) {
+            Assert::string($exception->getMessage())->contains('2026-09-30.endive is not of the dahlia series');
+        }
+
+        Assert::null($queue->accepted);
+    }
+
+    private function input(?string $rawBody = null): WebhookInput
+    {
+        $rawBody ??= Fixture::read(name: 'webhook-payment-intent-succeeded');
         $timestamp = self::NOW;
 
         return new WebhookInput(

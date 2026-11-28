@@ -18,7 +18,8 @@ Initial release. Requires PHP 8.3-8.5, `rasuvaeff/payments` `^0.3` and
   cancel and confirm (`ConfirmGatewayInterface`); full and partial refunds and
   refund retrieval. Pins Stripe API version `2026-07-29.dahlia`;
   `StripeGatewayConfig` accepts only versions of the `dahlia` series, and a
-  webhook event of another series is rejected as malformed: a different Stripe
+  webhook event of another series throws a `LogicException`, so the delivery
+  stays retryable instead of being acknowledged and lost: a different Stripe
   API series needs a different adapter version.
 - Deferred PaymentIntent creation: omit `paymentMethod` and the gateway enables
   `automatic_payment_methods`, leaves the intent unconfirmed and returns

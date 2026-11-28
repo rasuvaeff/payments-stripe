@@ -31,7 +31,8 @@ runtime), PSR-18/PSR-17 (only via factories), and a PSR-20 clock.
 - API version defaults to `2026-07-29.dahlia`; `StripeGatewayConfig` accepts
   only `*.dahlia` versions (another series throws `InvalidArgumentException`:
   it needs a different adapter version). An event whose `api_version` is of
-  another series is `MalformedResponseException`.
+  another series throws `LogicException` (escapes the pipeline → 5xx →
+  Stripe retries), never a 204.
 - Keep operation IDs distinct from provider idempotency keys.
 - Validate the exact raw webhook bytes. Default timestamp tolerance is 300s
   (1-86400s).

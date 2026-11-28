@@ -119,8 +119,13 @@ final readonly class StripeWebhookPayloadMapper implements WebhookPayloadMapperI
     /**
      * An event's shape follows the API version of the endpoint that sent it,
      * not the version the gateway pins. An endpoint on another series is a
-     * configuration error, rejected with a message naming it rather than
-     * mapped by guess. A legacy event without `api_version` is mapped.
+     * configuration error, identical on every redelivery: it is neither mapped
+     * by guess nor answered 204 — `MalformedResponseException` and
+     * `UnsupportedWebhookEventException` both acknowledge, and Stripe would
+     * drop every payment event of that endpoint for good. A `LogicException`
+     * escapes the core pipeline (as its own provider-mismatch fault does), the
+     * delivery is answered 5xx and Stripe redelivers once the endpoint is
+     * fixed. A legacy event without a string `api_version` is mapped.
      *
      * @param array<string, mixed> $payload
      */
@@ -133,7 +138,7 @@ final readonly class StripeWebhookPayloadMapper implements WebhookPayloadMapperI
         $version = $payload['api_version'];
 
         if (!str_ends_with($version, '.' . StripeGatewayConfig::API_SERIES)) {
-            throw new MalformedResponseException(
+            throw new \LogicException(
                 'Stripe event API version ' . $version . ' is not of the ' . StripeGatewayConfig::API_SERIES
                 . ' series this adapter maps; create the webhook endpoint with a '
                 . StripeGatewayConfig::API_SERIES . ' API version',

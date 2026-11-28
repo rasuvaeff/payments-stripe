@@ -374,7 +374,8 @@ final class StripeWebhookTest
     /**
      * An event's shape follows the endpoint's API version. An endpoint on
      * another series than the one this adapter maps is a configuration
-     * error: rejected with a message that says so, never mapped by guess.
+     * error: never mapped by guess, and never answered 204 (which would drop
+     * the event) — a LogicException leaves the delivery retryable.
      */
     #[DataProvider('eventApiVersionProvider')]
     public function checksTheEventApiVersionSeries(string|int|null $apiVersion, bool $accepted): void
@@ -392,7 +393,7 @@ final class StripeWebhookTest
             return;
         }
 
-        Expect::exception(MalformedResponseException::class)->withMessage(
+        Expect::exception(\LogicException::class)->withMessage(
             'Stripe event API version ' . $apiVersion . ' is not of the dahlia series this adapter maps; '
             . 'create the webhook endpoint with a dahlia API version',
         );

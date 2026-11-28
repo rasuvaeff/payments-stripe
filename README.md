@@ -299,8 +299,11 @@ Subscribe the endpoint to the events you reconcile on — typically
 of scope for this adapter, and a Dashboard refund is observed through
 `refund.*`. An event's shape follows the endpoint's API version, not the
 version this adapter pins, so create the endpoint with a `dahlia` API version
-(`2026-07-29.dahlia`). An event whose `api_version` is of another series is
-`MalformedResponseException` naming that version. A payload the adapter cannot read is
+(`2026-07-29.dahlia`). An event whose `api_version` is of another series throws a
+`LogicException` naming that version: it escapes the core pipeline, the
+delivery is answered 5xx and Stripe retries it (for up to three days) until
+the endpoint is moved to a `dahlia` version — a 204 would drop every payment
+event of a misconfigured endpoint for good. A payload the adapter cannot read is
 `MalformedResponseException` naming the JSON path, which the core turns into a
 terminal `RejectedWebhookEvent`.
 

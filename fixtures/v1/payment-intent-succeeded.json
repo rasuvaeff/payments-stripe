@@ -2,6 +2,7 @@
   "id": "pi_fixtureSucceeded",
   "object": "payment_intent",
   "amount": 2599,
+  "amount_received": 2599,
   "currency": "usd",
   "created": 1785686400,
   "status": "succeeded",

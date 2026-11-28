@@ -367,7 +367,8 @@ final class StripeGatewayTest
 
         Assert::true($attempt->amount->equals(new Money(minorUnits: 2599, currency: 'USD')));
         Assert::true($attempt->capturedAmount?->equals(new Money(minorUnits: 1000, currency: 'USD')) ?? false);
-        Assert::null($this->gateway(transport: $this->transport('payment-intent-succeeded'))
+        unset($payload['amount_received']);
+        Assert::null($this->gateway(transport: $this->transportReturning(new Response(status: 200, body: json_encode($payload))))
             ->retrievePayment(request: new RetrievePaymentRequest(operationId: new OperationId(value: 'op_absent'), payment: $this->paymentReference()))
             ->capturedAmount);
     }

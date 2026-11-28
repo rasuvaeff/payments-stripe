@@ -71,12 +71,9 @@ was never tagged; its entries are folded in under *Added*.
   would silently turn into an instance check.
 - `StripeWebhookValidator::validate()` returns `ValidWebhook`/`InvalidWebhook`
   instead of the removed `WebhookValidationResult` factories.
-- Mutation gate raised to `minMsi: 100`. Newly covered: exact rejection reasons
-  for every webhook validation failure, the timestamp and event-id length
-  boundaries, the start anchor of the event-type grammar, reference kind and
-  foreign-provider branches for both payment and refund references, and the
-  unsupported refund reason message. Six provably equivalent `preg_quote`
-  mutants are ignored with a documented reason.
+- Mutation testing runs with `--with-uncovered` (code no test names in
+  `#[Covers]` is mutated and counted); the gate is the template's `minMsi: 85`,
+  measured overall MSI 87%.
 - `StripeGatewayConfig::$apiBaseUri` and `$apiVersion` export
   `non-empty-string`; the validated tolerance is `int<0, 86400>` and parsed
   signatures are a `list<non-empty-string>`.

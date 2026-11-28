@@ -65,7 +65,20 @@ make release-check
   and `ConfirmOnClient` define `__debugInfo()` and refuse `__serialize()`.
   `#[\SensitiveParameter]` covers stack traces only — keep both.
 
-- Money is integer minor units. Never use floats or assume two decimal places.
+- Money is integer ISO 4217 minor units. Never use floats or assume two
+  decimal places. Every amount crosses `Internal\StripeAmount`: ISK/UGX x100 out
+  and /100 in, BHD/JOD/KWD/OMR/TND refused unless divisible by 10. A new
+  currency rule goes there, with a row in the README table.
+- Stripe objects are parsed by `Internal\StripeSchema` (`rasuvaeff/schema`,
+  unknown keys stripped). Text bounds equal the byte caps of the core value
+  objects, so a parsed value never trips one; the mapper properties draw from
+  the same schemas — keep both sides in one change. Schema patterns anchor with
+  `$`, so ids are re-checked with `\z` in `StripeResponseMapper::assertId()`.
+- Mappers wrap core value-object `InvalidArgumentException` into
+  `MalformedResponseException`; the event-type extractor returns null, never
+  throws. Anything else escaping a mapper is answered 503 and redelivered forever.
+- `confirmation_method=manual` intents are confirmed by `confirmPayment()`;
+  never hand their client secret to the browser.
 - Stripe requests use `FormRequestBuilder`; credentials stay in headers and
   never enter URIs, logs, exceptions, diagnostics or fixtures.
 - `PaymentReference` accepts only Stripe `pi_*` IDs and `payment_intent` kind;

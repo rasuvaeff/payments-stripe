@@ -15,8 +15,11 @@ without the Stripe SDK or framework dependencies.
 
 ## Requirements
 
-- PHP 8.3-8.5 with `ext-filter`
-- `rasuvaeff/payments`
+- PHP 8.3-8.5 with `ext-filter` (and `ext-mbstring`, required by `rasuvaeff/schema`)
+- `rasuvaeff/payments` `^0.3`
+- `rasuvaeff/schema`, which parses Stripe responses and webhook bodies; it
+  brings `rasuvaeff/property-testing-core` into the runtime dependencies.
+  PHP 8.6 follows once `rasuvaeff/schema` supports it.
 - PSR-17 request/stream factories, a `TransportInterface`, and a PSR-20 clock
 
 The adapter pins Stripe API version `2026-07-29.dahlia` by default.
@@ -86,8 +89,13 @@ $attempt = $gateway->createPayment(request: new CreatePaymentRequest(
 ```
 
 The gateway implements `PaymentGatewayInterface`, `CaptureGatewayInterface`,
-`CancelGatewayInterface`, and `RefundGatewayInterface`. It does not implement
-confirmation: confirmation mode is selected when creating the PaymentIntent.
+`CancelGatewayInterface`, `ConfirmGatewayInterface` and
+`RefundGatewayInterface`.
+
+`PaymentAttempt::$amount` is the amount the intent was created (authorized)
+for; `PaymentAttempt::$capturedAmount` is Stripe's `amount_received` — zero
+before a capture, less than `amount` after a partial one, `null` when the
+response omits it. Reconcile what was collected against `capturedAmount`.
 
 Stripe takes a partial capture (`amount_to_capture`) and a partial refund
 (`amount`) in the PaymentIntent's currency and has no currency field for
@@ -98,6 +106,66 @@ differs — a 1000 JPY refund on a USD payment would otherwise refund $10.00.
 A full capture or refund (no amount) makes no extra call. A refund Stripe
 answers in a currency other than the requested one raises
 `MalformedResponseException` naming the refund id.
+
+### Currencies and amounts
+
+`Money::$minorUnits` is the ISO 4217 minor unit (core contract). Stripe
+deviates for a few currencies
+([Stripe: special cases](https://docs.stripe.com/currencies#special-cases),
+[three-decimal currencies](https://docs.stripe.com/currencies#three-decimal)),
+and the adapter converts:
+
+| Currency | ISO exponent | Stripe `amount` | Adapter |
+|---|---|---|---|
+| ISK, UGX | 0 | two-decimal (`500` = 5 ISK) | multiplies by 100 on the way out, divides on the way back; a response amount not divisible by 100 is `MalformedResponseException` |
+| BHD, JOD, KWD, OMR, TND | 3 | three-decimal, last digit must be `0` | refuses an amount not divisible by 10 with `InvalidArgumentException` before any request |
+| HUF, TWD | 2 | two-decimal for charges (the divisible-by-100 rule is for payouts) | passes through |
+| everything else | as ISO | as ISO | passes through |
+
+A zero or too-small amount is Stripe's to refuse; that refusal arrives as a
+`PaymentException`.
+
+### Manual confirmation
+
+`ConfirmationMethod::Manual` with a `pm_` payment method creates the intent
+unconfirmed. Stripe accepts confirmation of such an intent only with the secret
+key, so the attempt carries no `ConfirmOnClient`; confirm it server-side:
+
+```php
+use Rasuvaeff\Payments\PaymentOperationRequest;
+
+$confirmed = $gateway->confirmPayment(new PaymentOperationRequest(
+    operationId: new OperationId(value: 'checkout-2026-0001-confirm'),
+    payment: $attempt->payment,
+    idempotencyKey: 'stripe-checkout-2026-0001-confirm-1',
+));
+```
+
+`Manual` without a payment method (the deferred flow) is refused with
+`InvalidArgumentException` before any request: Stripe.js could not confirm it
+and there is no method to confirm on the server.
+
+The one-step flow (a `pm_` method, `Automatic`) confirms on create and sends no
+`return_url`. With automatic payment methods enabled on the account, Stripe may
+ask for a `return_url` when the method can redirect; card payments do not.
+Pass redirect-capable methods through the deferred flow instead.
+
+### Idempotency, timeouts and retries
+
+- A `CreatePaymentRequest` without an `idempotencyKey` gets a UUID from the
+  core, and the adapter sends it as `Idempotency-Key`. Retry by sending the
+  same request object again (or persist `$request->idempotencyKey`).
+- Capture, confirm, cancel and refund send `Idempotency-Key` only when you set
+  one. Without it a retry after a timeout can capture or refund twice: pass a
+  stable key on every call you might retry. Stripe keeps keys for 24 hours.
+- The adapter sets no timeout and retries nothing. Configure a timeout on the
+  PSR-18 client, retry only calls that carry a key (for example with
+  `rasuvaeff/retry` around the transport), and honour
+  `$attempt->requestInfo->retryAfterSeconds` / `RateLimitedException`.
+- A card declined while a create was confirming comes back as HTTP 402 with the
+  intent already created: the `ProviderDeclinedException` carries its id in
+  `details['payment_intent']` and the `decline_code`. Attach a new payment
+  method to that intent instead of creating a second one.
 
 ### Client-side confirmation
 
@@ -113,13 +181,15 @@ or webhook payloads:
 use Rasuvaeff\PaymentsStripe\ConfirmOnClient;
 
 if ($attempt->nextAction instanceof ConfirmOnClient) {
-    echo json_encode(['client_secret' => $attempt->nextAction->clientSecret]);
+    echo json_encode(['client_secret' => $attempt->nextAction->clientSecret()]);
 }
 ```
 
 A more specific action (`RedirectToUrl`, `UseSdk`) always wins over
-`ConfirmOnClient`; terminal states (`Succeeded`, `Failed`, `Canceled`) never
-expose one.
+`ConfirmOnClient`; terminal states (`Succeeded`, `Failed`, `Canceled`) and
+intents created with `confirmation_method=manual` never expose one. The secret
+sits behind `clientSecret()`, so `json_encode()` of an attempt does not carry
+it.
 
 | Stripe status | Payment state |
 |---|---|
@@ -200,6 +270,18 @@ tolerance. Supported mappings are `payment_intent.*` and `refund.*`. Other
 syntactically valid Stripe event names are recognized and reported as
 unsupported, so they can be acknowledged deliberately by the application.
 
+Subscribe the endpoint to the events you reconcile on — typically
+`payment_intent.succeeded`, `payment_intent.payment_failed`,
+`payment_intent.canceled`, `payment_intent.amount_capturable_updated`,
+`refund.created`, `refund.updated` and `refund.failed`. Disputes
+(`charge.dispute.*`) and `charge.refunded` are not mapped: chargebacks are out
+of scope for this adapter, and a Dashboard refund is observed through
+`refund.*`. An event's shape follows the endpoint's API version, not the
+version this adapter pins, so create the endpoint with the same API version
+(`2026-07-29.dahlia`). A payload the adapter cannot read is
+`MalformedResponseException` naming the JSON path, which the core turns into a
+terminal `RejectedWebhookEvent`.
+
 Or assemble the same pipeline in one call, providing only the durable
 boundary (event store and acceptance mode), which stays application-owned:
 
@@ -229,7 +311,8 @@ $processor = StripeWebhookProcessorFactory::create(
   out of logs, persistence and webhook payloads.
 - Verify the exact raw webhook body before parsing or persistence.
 - Enforce HTTP body-size limits before constructing `WebhookInput`.
-- Use a stable, unique idempotency key for every provider-side operation.
+- Use a stable, unique idempotency key for every provider-side operation; see
+  *Idempotency, timeouts and retries*.
 - Treat webhook observations as hints and retrieve authoritative Stripe state
   before changing business state.
 - The webhook mapper discards raw payloads and secrets. Versioned fixtures are
@@ -247,6 +330,10 @@ docker run --rm -v "$PWD":/app -w /app composer:2 composer build
 make mutation
 make release-check
 ```
+
+The sandbox suite (`composer test:integration`) runs only with a test-mode key
+(`STRIPE_SECRET_KEY=sk_test_…` or `rk_test_…`) and skips otherwise; it never
+calls live Stripe.
 
 ## License
 

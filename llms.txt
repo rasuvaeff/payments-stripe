@@ -4,12 +4,26 @@
 
 `composer require rasuvaeff/payments-stripe`
 
-Requires PHP 8.3-8.5, `ext-filter`, `rasuvaeff/payments`, PSR-18/PSR-17
-(only via factories), and a PSR-20 clock.
+Requires PHP 8.3-8.5, `ext-filter`, `rasuvaeff/payments` ^0.3,
+`rasuvaeff/schema` (parses responses; brings `property-testing-core` at
+runtime), PSR-18/PSR-17 (only via factories), and a PSR-20 clock.
 
 ## Rules
 
-- Money is non-negative integer minor units plus an uppercase ISO currency.
+- Money is non-negative integer ISO 4217 minor units plus an uppercase ISO
+  currency. ISK/UGX are sent x100 and read /100 (Stripe keeps them
+  two-decimal); BHD/JOD/KWD/OMR/TND amounts not divisible by 10 throw
+  `InvalidArgumentException` before any request.
+- `PaymentAttempt::$capturedAmount` = Stripe `amount_received` (null if absent);
+  `amount` stays the authorized amount.
+- A create without `idempotencyKey` sends the UUID the core generated;
+  capture/confirm/cancel/refund send `Idempotency-Key` only when set.
+- `ConfirmationMethod::Manual` + `pm_`: confirm with `confirmPayment()` (no
+  `ConfirmOnClient`). `Manual` without a payment method throws before any
+  request.
+- An unreadable response or webhook object is `MalformedResponseException`
+  naming the JSON path; the event-type extractor returns null for an unreadable
+  body.
 - Stripe IDs are provider-specific: `pm_*`, `pi_*`, `re_*`, `cus_*`, `evt_*`.
 - Use `FormRequestBuilder`; Stripe endpoints consume form data.
 - API version defaults to `2026-07-29.dahlia`.
@@ -44,6 +58,7 @@ endpoint and pinned API version.
 - `PaymentGatewayInterface::createPayment/retrievePayment`
 - `CaptureGatewayInterface::capturePayment`
 - `CancelGatewayInterface::cancelPayment`
+- `ConfirmGatewayInterface::confirmPayment` (`POST /v1/payment_intents/{id}/confirm`)
 - `RefundGatewayInterface::createRefund/retrieveRefund`
 
 A capture or refund with an explicit `amount` first reads the intent
@@ -53,9 +68,10 @@ from the intent's: Stripe takes these amounts in the intent's currency and has
 no currency field for them. Without an amount there is no extra call. A refund
 answered in another currency than requested raises `MalformedResponseException`.
 
-`ConfirmOnClient` (a `NextAction`) exposes `->clientSecret` when the intent
+`ConfirmOnClient` (a `NextAction`) exposes `->clientSecret()` when the intent
 still needs the customer and no more specific action applies; more specific
-actions (`RedirectToUrl`, `UseSdk`) win, terminal states never expose one.
+actions (`RedirectToUrl`, `UseSdk`) win, terminal states and manual intents
+never expose one.
 
 Factories assemble the default composition from PSR implementations:
 

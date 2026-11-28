@@ -15,8 +15,11 @@ Stripe SDK и зависимостей от фреймворка.
 
 ## Требования
 
-- PHP 8.3-8.5 с `ext-filter`
-- `rasuvaeff/payments`
+- PHP 8.3-8.5 с `ext-filter` (и `ext-mbstring`, его требует `rasuvaeff/schema`)
+- `rasuvaeff/payments` `^0.3`
+- `rasuvaeff/schema` — разбирает ответы Stripe и тела вебхуков; он приносит
+  `rasuvaeff/property-testing-core` в рантайм-зависимости. PHP 8.6 появится,
+  когда его поддержит `rasuvaeff/schema`.
 - PSR-17 фабрики запросов/потоков, `TransportInterface` и часы PSR-20
 
 По умолчанию адаптер фиксирует Stripe API `2026-07-29.dahlia`.
@@ -86,8 +89,13 @@ $attempt = $gateway->createPayment(request: new CreatePaymentRequest(
 ```
 
 Gateway реализует `PaymentGatewayInterface`, `CaptureGatewayInterface`,
-`CancelGatewayInterface` и `RefundGatewayInterface`. Отдельный confirm-интерфейс
-не реализован: режим подтверждения выбирается при создании PaymentIntent.
+`CancelGatewayInterface`, `ConfirmGatewayInterface` и
+`RefundGatewayInterface`.
+
+`PaymentAttempt::$amount` — сумма, на которую интент создан (авторизован);
+`PaymentAttempt::$capturedAmount` — `amount_received` Stripe: ноль до capture,
+меньше `amount` после частичного, `null`, если ответ поля не содержит.
+Сверяйте собранное с `capturedAmount`.
 
 Частичный capture (`amount_to_capture`) и частичный refund (`amount`) Stripe
 принимает в валюте PaymentIntent, и поля валюты у них нет. Поэтому если задан
@@ -97,6 +105,67 @@ Gateway реализует `PaymentGatewayInterface`, `CaptureGatewayInterface`,
 иначе refund 1000 JPY на USD-платёж вернул бы $10.00. Полный capture или refund
 (без суммы) лишнего вызова не делает. Refund, на который Stripe ответил в
 валюте, отличной от запрошенной, даёт `MalformedResponseException` с id рефанда.
+
+### Валюты и суммы
+
+`Money::$minorUnits` — минорная единица ISO 4217 (контракт ядра). Для
+нескольких валют Stripe отступает от неё
+([Stripe: special cases](https://docs.stripe.com/currencies#special-cases),
+[three-decimal currencies](https://docs.stripe.com/currencies#three-decimal)),
+и адаптер конвертирует:
+
+| Валюта | Экспонента ISO | `amount` у Stripe | Адаптер |
+|---|---|---|---|
+| ISK, UGX | 0 | двузначная (`500` = 5 ISK) | умножает на 100 при отправке и делит при чтении; сумма в ответе, не кратная 100, — `MalformedResponseException` |
+| BHD, JOD, KWD, OMR, TND | 3 | трёхзначная, последняя цифра `0` | сумму, не кратную 10, отвергает `InvalidArgumentException` до любого запроса |
+| HUF, TWD | 2 | двузначная для платежей (правило кратности 100 — для выплат) | без изменений |
+| остальные | как ISO | как ISO | без изменений |
+
+Нулевую или слишком маленькую сумму отвергает Stripe; такой отказ приходит как
+`PaymentException`.
+
+### Ручное подтверждение
+
+`ConfirmationMethod::Manual` с методом `pm_` создаёт интент неподтверждённым.
+Подтвердить такой интент Stripe разрешает только секретным ключом, поэтому
+`ConfirmOnClient` в попытке нет; подтверждайте на сервере:
+
+```php
+use Rasuvaeff\Payments\PaymentOperationRequest;
+
+$confirmed = $gateway->confirmPayment(new PaymentOperationRequest(
+    operationId: new OperationId(value: 'checkout-2026-0001-confirm'),
+    payment: $attempt->payment,
+    idempotencyKey: 'stripe-checkout-2026-0001-confirm-1',
+));
+```
+
+`Manual` без метода оплаты (отложенный поток) отвергается
+`InvalidArgumentException` до запроса: Stripe.js его не подтвердит, а на
+сервере подтверждать нечем.
+
+Одношаговый поток (метод `pm_`, `Automatic`) подтверждает при создании и не
+передаёт `return_url`. Если на аккаунте включены автоматические методы оплаты,
+Stripe может потребовать `return_url` для метода с редиректом; карты его не
+требуют. Методы с редиректом проводите через отложенный поток.
+
+### Идемпотентность, таймауты и ретраи
+
+- `CreatePaymentRequest` без `idempotencyKey` получает UUID от ядра, и адаптер
+  шлёт его в `Idempotency-Key`. Ретрай — повторная отправка того же объекта
+  запроса (или сохраните `$request->idempotencyKey`).
+- Capture, confirm, cancel и refund шлют `Idempotency-Key`, только если ключ
+  задан. Без него ретрай после таймаута может списать или вернуть деньги
+  дважды: передавайте стабильный ключ в каждый вызов, который может
+  повториться. Stripe хранит ключи 24 часа.
+- Адаптер не задаёт таймаутов и ничего не повторяет. Настройте таймаут
+  PSR-18-клиента, повторяйте только вызовы с ключом (например, `rasuvaeff/retry`
+  вокруг транспорта) и учитывайте `$attempt->requestInfo->retryAfterSeconds` /
+  `RateLimitedException`.
+- Отказ карты при подтверждающем create приходит как HTTP 402, а интент уже
+  создан: `ProviderDeclinedException` несёт его id в `details['payment_intent']`
+  и `decline_code`. Подвяжите к этому интенту новый метод оплаты вместо
+  создания второго.
 
 ### Подтверждение на клиенте
 
@@ -111,13 +180,15 @@ next action `ConfirmOnClient` с `client_secret` интента. Stripe спро
 use Rasuvaeff\PaymentsStripe\ConfirmOnClient;
 
 if ($attempt->nextAction instanceof ConfirmOnClient) {
-    echo json_encode(['client_secret' => $attempt->nextAction->clientSecret]);
+    echo json_encode(['client_secret' => $attempt->nextAction->clientSecret()]);
 }
 ```
 
 Более конкретное действие (`RedirectToUrl`, `UseSdk`) всегда побеждает
-`ConfirmOnClient`; терминальные состояния (`Succeeded`, `Failed`, `Canceled`)
-его никогда не показывают.
+`ConfirmOnClient`; терминальные состояния (`Succeeded`, `Failed`, `Canceled`) и
+интенты с `confirmation_method=manual` его никогда не показывают. Секрет
+доступен через `clientSecret()`, поэтому `json_encode()` попытки его не
+содержит.
 
 | Статус Stripe | Состояние платежа |
 |---|---|
@@ -198,6 +269,17 @@ $mapper = new StripeWebhookPayloadMapper();
 синтаксически корректные события Stripe распознаются и возвращаются как
 unsupported, чтобы приложение могло осознанно подтвердить их получение.
 
+Подпишите endpoint на события, по которым идёт сверка, — обычно
+`payment_intent.succeeded`, `payment_intent.payment_failed`,
+`payment_intent.canceled`, `payment_intent.amount_capturable_updated`,
+`refund.created`, `refund.updated` и `refund.failed`. Диспуты
+(`charge.dispute.*`) и `charge.refunded` не маппятся: чарджбэки вне рамок
+адаптера, а возврат из Dashboard виден через `refund.*`. Форма события
+следует версии API endpoint'а, а не версии, зафиксированной адаптером, поэтому
+создавайте endpoint с той же версией (`2026-07-29.dahlia`). Пейлоад, который
+адаптер не может прочитать, — `MalformedResponseException` с JSON-путём; ядро
+превращает его в терминальный `RejectedWebhookEvent`.
+
 Или соберите тот же пайплайн одним вызовом, передав только durable-границу
 (event store и режим подтверждения), которая остаётся на стороне приложения:
 
@@ -228,7 +310,8 @@ $processor = StripeWebhookProcessorFactory::create(
   пускайте в логи, персистенцию и вебхук-пейлоады.
 - Проверяйте точное сырое тело вебхука до разбора и сохранения.
 - Ограничивайте размер HTTP body до создания `WebhookInput`.
-- Используйте стабильный уникальный idempotency key для каждой операции провайдера.
+- Используйте стабильный уникальный idempotency key для каждой операции
+  провайдера; см. «Идемпотентность, таймауты и ретраи».
 - Считайте вебхук наблюдением и запрашивайте авторитетное состояние Stripe до
   изменения бизнес-состояния.
 - Mapper вебхуков отбрасывает raw payload и секреты. Версионированные фикстуры
@@ -246,6 +329,10 @@ docker run --rm -v "$PWD":/app -w /app composer:2 composer build
 make mutation
 make release-check
 ```
+
+Sandbox-сьют (`composer test:integration`) запускается только с ключом
+тестового режима (`STRIPE_SECRET_KEY=sk_test_…` или `rk_test_…`) и иначе
+пропускается; к боевому Stripe он не обращается.
 
 ## Лицензия
 

@@ -56,9 +56,14 @@ final class StripeSchema
                         'url' => Schema::string()->regex(self::URL_PATTERN)->max(2048),
                     ], unknown: Unknown::Strip),
                 ], unknown: Unknown::Strip),
+                // Any other action, its details kept for UseSdk. A redirect
+                // that failed the branch above must not slip through here.
                 Schema::object([
                     'type' => Schema::string()->regex('^[a-z][a-z0-9_]*$')->max(63),
-                ], unknown: Unknown::Passthrough),
+                ], unknown: Unknown::Passthrough)->refine(
+                    static fn(array $action): bool => ($action['type'] ?? null) !== 'redirect_to_url',
+                    'A redirect_to_url action needs a valid redirect_to_url.url',
+                ),
             ]))->optional(),
         ], unknown: Unknown::Strip);
     }

@@ -137,14 +137,14 @@ final class StripeMappingTest
     }
 
     /**
-     * A value a core value object refuses — here a redirect that is not
-     * HTTPS — is a malformed answer, not a bare `InvalidArgumentException`
-     * (core 0.3 contract: mappers convert value-object errors).
+     * A redirect that is not HTTPS — which RedirectToUrl would refuse — is a
+     * malformed answer already at the schema, not a bare
+     * `InvalidArgumentException` (core 0.3 contract).
      */
-    public function wrapsValueObjectErrorsAsMalformed(): void
+    public function refusesANonHttpsRedirectAsMalformed(): void
     {
         Expect::exception(MalformedResponseException::class)
-            ->withMessage('Stripe response contains a value the payment contract rejects: Redirect URL must be an absolute HTTPS URL');
+            ->withMessage('Stripe PaymentIntent is malformed: $.next_action Value does not match any of 2 schemas');
         (new StripeResponseMapper())->paymentAttempt(
             payload: [
                 'id' => 'pi_1',
@@ -256,5 +256,13 @@ final class StripeMappingTest
         Assert::same($attempt->actualAmount instanceof \Rasuvaeff\Payments\Money, $state === RefundState::Succeeded);
         Assert::same($attempt->failure instanceof \Rasuvaeff\Payments\PaymentFailure, $status === 'failed');
         Assert::same($attempt->payment->id, 'pi_generated');
+    }
+
+    public function convertsAValueObjectRefusalIntoMalformed(): void
+    {
+        $exception = StripeResponseMapper::malformed(exception: new \InvalidArgumentException('Payment reference id must not be empty'));
+
+        Assert::same($exception->getMessage(), 'Stripe response contains a value the payment contract rejects: Payment reference id must not be empty');
+        Assert::instanceOf($exception->getPrevious(), \InvalidArgumentException::class);
     }
 }

@@ -34,7 +34,10 @@ use Rasuvaeff\Payments\ThreeDsCapability;
 use Rasuvaeff\Payments\TransportInterface;
 use Rasuvaeff\Payments\WebhookCapability;
 use Rasuvaeff\PaymentsStripe\ConfirmOnClient;
+use Rasuvaeff\PaymentsStripe\Internal\StripeAmount;
 use Rasuvaeff\PaymentsStripe\Internal\StripeProvider;
+use Rasuvaeff\PaymentsStripe\Internal\StripeResponseMapper;
+use Rasuvaeff\PaymentsStripe\Internal\StripeSchema;
 use Rasuvaeff\PaymentsStripe\Internal\StripeVocabulary;
 use Rasuvaeff\PaymentsStripe\StripeCredentials;
 use Rasuvaeff\PaymentsStripe\StripeGateway;
@@ -61,6 +64,9 @@ use function Rasuvaeff\Understudy\when;
 
 #[Test]
 #[Covers(StripeGateway::class)]
+#[Covers(StripeAmount::class)]
+#[Covers(StripeSchema::class)]
+#[Covers(StripeResponseMapper::class)]
 #[Covers(StripeProvider::class)]
 #[Covers(StripeVocabulary::class)]
 final class StripeGatewayTest

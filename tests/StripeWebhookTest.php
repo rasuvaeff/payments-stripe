@@ -13,6 +13,7 @@ use Rasuvaeff\Payments\RefundState;
 use Rasuvaeff\Payments\UnsupportedWebhookEventException;
 use Rasuvaeff\Payments\ValidWebhook;
 use Rasuvaeff\Payments\WebhookInput;
+use Rasuvaeff\PaymentsStripe\Internal\StripeResponseMapper;
 use Rasuvaeff\PaymentsStripe\Internal\StripeSchema;
 use Rasuvaeff\PaymentsStripe\Internal\StripeWebhookPayload;
 use Rasuvaeff\PaymentsStripe\StripeWebhookEventRecognizer;
@@ -36,6 +37,8 @@ use Testo\Test;
 #[Covers(StripeWebhookEventTypeExtractor::class)]
 #[Covers(StripeWebhookEventRecognizer::class)]
 #[Covers(StripeWebhookPayloadMapper::class)]
+#[Covers(StripeResponseMapper::class)]
+#[Covers(StripeSchema::class)]
 #[Covers(StripeWebhookPayload::class)]
 final class StripeWebhookTest
 {

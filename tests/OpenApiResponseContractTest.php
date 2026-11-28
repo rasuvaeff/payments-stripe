@@ -21,7 +21,9 @@ use Rasuvaeff\Payments\RefundState;
 use Rasuvaeff\Payments\RetrievePaymentRequest;
 use Rasuvaeff\Payments\RetrieveRefundRequest;
 use Rasuvaeff\Payments\TransportInterface;
+use Rasuvaeff\PaymentsStripe\Internal\StripeAmount;
 use Rasuvaeff\PaymentsStripe\Internal\StripeResponseMapper;
+use Rasuvaeff\PaymentsStripe\Internal\StripeSchema;
 use Rasuvaeff\PaymentsStripe\StripeCredentials;
 use Rasuvaeff\PaymentsStripe\StripeGateway;
 use Rasuvaeff\PropertyTesting\OpenApi\NegativeResponseCaseArbitrary;
@@ -31,7 +33,7 @@ use Rasuvaeff\PropertyTesting\Random;
 use Rasuvaeff\Understudy\Arg;
 use Rasuvaeff\Understudy\Understudy;
 use Testo\Assert;
-use Testo\Codecov\CoversNothing;
+use Testo\Codecov\Covers;
 use Testo\Data\DataProvider;
 use Testo\Test;
 
@@ -46,7 +48,9 @@ use function Rasuvaeff\Understudy\when;
  * fixtures/openapi/stripe-payments.json.
  */
 #[Test]
-#[CoversNothing]
+#[Covers(StripeSchema::class)]
+#[Covers(StripeResponseMapper::class)]
+#[Covers(StripeAmount::class)]
 final class OpenApiResponseContractTest
 {
     private const string PAYMENT_OPERATION = 'GetPaymentIntentsIntent';

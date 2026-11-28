@@ -11,6 +11,14 @@ final readonly class StripeGatewayConfig
 {
     private const string API_VERSION_PATTERN = '/^[0-9]{4}-[0-9]{2}-[0-9]{2}\.[a-z]+\z/';
 
+    /**
+     * Response and webhook shapes follow the API version's series; the
+     * schemas, fixtures and status tables of this adapter version are those
+     * of `dahlia`. A dated `dahlia` release is accepted, another series needs
+     * the adapter version written for it.
+     */
+    public const string API_SERIES = 'dahlia';
+
     /** @var non-empty-string */
     public string $apiBaseUri;
 
@@ -54,6 +62,13 @@ final readonly class StripeGatewayConfig
     {
         if (preg_match(self::API_VERSION_PATTERN, $value) !== 1) {
             throw new \InvalidArgumentException('Invalid Stripe API version');
+        }
+
+        if (!str_ends_with($value, '.' . self::API_SERIES)) {
+            throw new \InvalidArgumentException(
+                'Stripe API version ' . $value . ' is not of the ' . self::API_SERIES . ' series this adapter maps; '
+                . 'a different Stripe API series needs a different version of rasuvaeff/payments-stripe',
+            );
         }
     }
 }

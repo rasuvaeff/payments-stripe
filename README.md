@@ -19,10 +19,16 @@ without the Stripe SDK or framework dependencies.
 - `rasuvaeff/payments` `^0.3`
 - `rasuvaeff/schema`, which parses Stripe responses and webhook bodies; it
   brings `rasuvaeff/property-testing-core` into the runtime dependencies.
-  PHP 8.6 follows once `rasuvaeff/schema` supports it.
 - PSR-17 request/stream factories, a `TransportInterface`, and a PSR-20 clock
 
+**No PHP 8.6 yet.** `rasuvaeff/schema` supports PHP 8.3-8.5; this adapter
+adds 8.6 once its dependencies do, while the PayPal adapter already runs on it.
+
 The adapter pins Stripe API version `2026-07-29.dahlia` by default.
+`StripeGatewayConfig` accepts another `apiVersion` only of the same `dahlia`
+series (for example `2026-08-26.dahlia`) and throws `InvalidArgumentException`
+for any other series: response and event shapes follow the series, and a
+different Stripe API series needs a different version of this adapter.
 
 ## Installation
 
@@ -279,7 +285,7 @@ $mapper = new StripeWebhookPayloadMapper();
 
 Pass these components to `Rasuvaeff\Payments\WebhookProcessor`. The validator
 uses HMAC-SHA256, constant-time comparison, and a 300-second default timestamp
-tolerance. Supported mappings are `payment_intent.*` and `refund.*`. Other
+tolerance (1 to 86400 seconds; Stripe advises against 0). Supported mappings are `payment_intent.*` and `refund.*`. Other
 syntactically valid Stripe event names are recognized and reported as
 unsupported, so they can be acknowledged deliberately by the application.
 
@@ -290,8 +296,9 @@ Subscribe the endpoint to the events you reconcile on — typically
 (`charge.dispute.*`) and `charge.refunded` are not mapped: chargebacks are out
 of scope for this adapter, and a Dashboard refund is observed through
 `refund.*`. An event's shape follows the endpoint's API version, not the
-version this adapter pins, so create the endpoint with the same API version
-(`2026-07-29.dahlia`). A payload the adapter cannot read is
+version this adapter pins, so create the endpoint with a `dahlia` API version
+(`2026-07-29.dahlia`). An event whose `api_version` is of another series is
+`MalformedResponseException` naming that version. A payload the adapter cannot read is
 `MalformedResponseException` naming the JSON path, which the core turns into a
 terminal `RejectedWebhookEvent`.
 

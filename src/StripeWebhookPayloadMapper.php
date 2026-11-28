@@ -34,6 +34,7 @@ final readonly class StripeWebhookPayloadMapper implements WebhookPayloadMapperI
 
         $payload = StripeWebhookPayload::decode(input: $input);
         $this->assertOwnAccount(payload: $payload);
+        $this->assertApiSeries(payload: $payload);
         $event = StripeSchema::parse(schema: StripeSchema::event(), payload: $payload, what: 'event');
 
         try {
@@ -113,6 +114,31 @@ final readonly class StripeWebhookPayloadMapper implements WebhookPayloadMapperI
         StripeResponseMapper::assertId(id: $id, prefix: StripeVocabulary::PAYMENT_INTENT_ID_PREFIX, name: 'Stripe PaymentIntent id');
 
         return $id;
+    }
+
+    /**
+     * An event's shape follows the API version of the endpoint that sent it,
+     * not the version the gateway pins. An endpoint on another series is a
+     * configuration error, rejected with a message naming it rather than
+     * mapped by guess. A legacy event without `api_version` is mapped.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function assertApiSeries(array $payload): void
+    {
+        if (!isset($payload['api_version']) || !is_string($payload['api_version'])) {
+            return;
+        }
+
+        $version = $payload['api_version'];
+
+        if (!str_ends_with($version, '.' . StripeGatewayConfig::API_SERIES)) {
+            throw new MalformedResponseException(
+                'Stripe event API version ' . $version . ' is not of the ' . StripeGatewayConfig::API_SERIES
+                . ' series this adapter maps; create the webhook endpoint with a '
+                . StripeGatewayConfig::API_SERIES . ' API version',
+            );
+        }
     }
 
     /**

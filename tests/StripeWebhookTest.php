@@ -104,17 +104,18 @@ final class StripeWebhookTest
         ));
         Assert::instanceOf($boundary, ValidWebhook::class);
 
-        $zeroTolerance = new StripeWebhookValidator(
+        $oneSecond = new StripeWebhookValidator(
             secret: new StripeWebhookSecret(value: 'whsec_fixture'),
             clock: new FixedClock(time: new \DateTimeImmutable('@' . self::NOW)),
-            toleranceSeconds: 0,
+            toleranceSeconds: 1,
         );
-        Assert::instanceOf($zeroTolerance->validate(input: $this->input(
+        Assert::instanceOf($oneSecond->validate(input: $this->input(
             body: $body,
-            signature: 't=' . self::NOW . ',v1=' . $this->signature(body: $body),
+            signature: 't=' . (self::NOW - 1) . ',v1=' . $this->signature(body: $body, timestamp: self::NOW - 1),
         )), ValidWebhook::class);
 
-        foreach ([-1, 86_401] as $tolerance) {
+        // Stripe: "Don't use a tolerance value of 0" (https://docs.stripe.com/webhooks).
+        foreach ([-1, 0, 86_401] as $tolerance) {
             try {
                 new StripeWebhookValidator(
                     secret: new StripeWebhookSecret(value: 'whsec_fixture'),
@@ -368,6 +369,44 @@ final class StripeWebhookTest
             input: $this->input(body: $body),
             type: new ProviderEventType(provider: $this->provider(), name: 'payment_intent.succeeded'),
         );
+    }
+
+    /**
+     * An event's shape follows the endpoint's API version. An endpoint on
+     * another series than the one this adapter maps is a configuration
+     * error: rejected with a message that says so, never mapped by guess.
+     */
+    #[DataProvider('eventApiVersionProvider')]
+    public function checksTheEventApiVersionSeries(?string $apiVersion, bool $accepted): void
+    {
+        $body = '{"id":"evt_version","created":1785686402,"api_version":' . json_encode($apiVersion) . ',"type":"payment_intent.succeeded",'
+            . '"data":{"object":{"id":"pi_version","status":"succeeded","amount":2599,"currency":"usd"}}}';
+        $map = fn(): mixed => (new StripeWebhookPayloadMapper())->map(
+            input: $this->input(body: $body),
+            type: new ProviderEventType(provider: $this->provider(), name: 'payment_intent.succeeded'),
+        );
+
+        if ($accepted) {
+            Assert::same($map()->state, PaymentState::Succeeded);
+
+            return;
+        }
+
+        Expect::exception(MalformedResponseException::class)->withMessage(
+            'Stripe event API version ' . $apiVersion . ' is not of the dahlia series this adapter maps; '
+            . 'create the webhook endpoint with a dahlia API version',
+        );
+        $map();
+    }
+
+    /** @return iterable<string, array{?string, bool}> */
+    public static function eventApiVersionProvider(): iterable
+    {
+        yield 'pinned' => ['2026-07-29.dahlia', true];
+        yield 'later dahlia' => ['2026-08-26.dahlia', true];
+        yield 'absent (legacy event)' => [null, true];
+        yield 'endive' => ['2026-09-30.endive', false];
+        yield 'clover' => ['2025-12-15.clover', false];
     }
 
     public function mapsOwnAccountEventsWhenTheAccountFieldIsAbsent(): void

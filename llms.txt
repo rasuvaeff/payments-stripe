@@ -28,9 +28,13 @@ runtime), PSR-18/PSR-17 (only via factories), and a PSR-20 clock.
   body.
 - Stripe IDs are provider-specific: `pm_*`, `pi_*`, `re_*`, `cus_*`, `evt_*`.
 - Use `FormRequestBuilder`; Stripe endpoints consume form data.
-- API version defaults to `2026-07-29.dahlia`.
+- API version defaults to `2026-07-29.dahlia`; `StripeGatewayConfig` accepts
+  only `*.dahlia` versions (another series throws `InvalidArgumentException`:
+  it needs a different adapter version). An event whose `api_version` is of
+  another series is `MalformedResponseException`.
 - Keep operation IDs distinct from provider idempotency keys.
-- Validate the exact raw webhook bytes. Default timestamp tolerance is 300s.
+- Validate the exact raw webhook bytes. Default timestamp tolerance is 300s
+  (1-86400s).
 - Never persist raw webhook data or client secrets. Re-fetch Stripe state before
   applying a webhook observation.
 - `client_secret` goes ONLY to the customer's browser via `ConfirmOnClient`;

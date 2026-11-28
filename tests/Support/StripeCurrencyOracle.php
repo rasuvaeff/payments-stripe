@@ -42,7 +42,7 @@ final class StripeCurrencyOracle
             $contents = file_get_contents(__DIR__ . '/../../fixtures/currencies/stripe-amounts.json');
             \assert(is_string($contents));
             /** @var array{isoExponents: array<string, int>, stripePresentment: list<string>, stripeZeroDecimal: list<string>, stripeTwoDecimalForCompatibility: list<string>, stripeThreeDecimal: list<string>} $decoded */
-            $decoded = json_decode($contents, true, flags: JSON_THROW_ON_ERROR);
+            $decoded = json_decode($contents, associative: true, flags: JSON_THROW_ON_ERROR);
             self::$data = $decoded;
         }
 

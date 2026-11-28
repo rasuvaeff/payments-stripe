@@ -80,6 +80,22 @@ final class StripeConfigurationTest
         new StripeGatewayConfig(apiVersion: '2026-07-29');
     }
 
+    /**
+     * Response and event shapes follow the API version's series, and the
+     * schemas and fixtures of this package are those of `dahlia`: another
+     * dated `dahlia` release is accepted, another series is not.
+     */
+    public function acceptsOnlyTheDahliaSeries(): void
+    {
+        Assert::same((new StripeGatewayConfig(apiVersion: '2026-08-26.dahlia'))->apiVersion, '2026-08-26.dahlia');
+
+        Expect::exception(\InvalidArgumentException::class)->withMessage(
+            'Stripe API version 2026-09-30.endive is not of the dahlia series this adapter maps; '
+            . 'a different Stripe API series needs a different version of rasuvaeff/payments-stripe',
+        );
+        new StripeGatewayConfig(apiVersion: '2026-09-30.endive');
+    }
+
     #[DataProvider('invalidCredentialProvider')]
     public function rejectsInvalidCredentials(string $secret): void
     {

@@ -753,7 +753,7 @@ final class StripeGatewayTest
             transport: $transport,
             config: new StripeGatewayConfig(
                 apiBaseUri: 'https://stripe.proxy.test',
-                apiVersion: '2025-12-15.clover',
+                apiVersion: '2026-08-26.dahlia',
             ),
         );
         $gateway->createPayment(request: new CreatePaymentRequest(
@@ -767,7 +767,7 @@ final class StripeGatewayTest
         parse_str((string) $sent->last()->getBody(), $form);
 
         Assert::same((string) $sent->last()->getUri(), 'https://stripe.proxy.test/v1/payment_intents');
-        Assert::same($sent->last()->getHeaderLine('Stripe-Version'), '2025-12-15.clover');
+        Assert::same($sent->last()->getHeaderLine('Stripe-Version'), '2026-08-26.dahlia');
         Assert::same($form['confirm'] ?? null, 'false');
     }
 

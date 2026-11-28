@@ -16,7 +16,10 @@ Initial release. Requires PHP 8.3-8.5, `rasuvaeff/payments` `^0.3` and
 
 - `StripeGateway`: PaymentIntent create, retrieve, capture (full and partial),
   cancel and confirm (`ConfirmGatewayInterface`); full and partial refunds and
-  refund retrieval. Pins Stripe API version `2026-07-29.dahlia`.
+  refund retrieval. Pins Stripe API version `2026-07-29.dahlia`;
+  `StripeGatewayConfig` accepts only versions of the `dahlia` series, and a
+  webhook event of another series is rejected as malformed: a different Stripe
+  API series needs a different adapter version.
 - Deferred PaymentIntent creation: omit `paymentMethod` and the gateway enables
   `automatic_payment_methods`, leaves the intent unconfirmed and returns
   `ConfirmOnClient` with the client secret the Payment Element needs. A more
@@ -27,7 +30,8 @@ Initial release. Requires PHP 8.3-8.5, `rasuvaeff/payments` `^0.3` and
   deferred flow is refused before any request.
 - `PaymentAttempt::$capturedAmount` from `amount_received`.
 - Exact-body webhook validation (`StripeWebhookValidator`: HMAC-SHA256 over
-  `timestamp.rawBody`, constant-time comparison, PSR-20 clock) and sanitized
+  `timestamp.rawBody`, constant-time comparison, PSR-20 clock, tolerance
+  1-86400 seconds, default 300) and sanitized
   `payment_intent.*` / `refund.*` mapping.
 - `StripeGatewayFactory::create()` and `StripeWebhookProcessorFactory::create()`:
   the default gateway and webhook pipeline from PSR implementations; the event

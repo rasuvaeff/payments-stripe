@@ -26,7 +26,7 @@ final readonly class StripeWebhookValidator implements WebhookValidatorInterface
     private const int EVENT_ID_MAXIMUM_LENGTH = 255;
     private const string SIGNATURE_PATTERN = '/^[a-f0-9]{64}\z/';
 
-    /** @var int<0, 86400> */
+    /** @var int<1, 86400> */
     private int $toleranceSeconds;
 
     public function __construct(
@@ -34,8 +34,10 @@ final readonly class StripeWebhookValidator implements WebhookValidatorInterface
         private ClockInterface $clock,
         int $toleranceSeconds = self::DEFAULT_TOLERANCE_SECONDS,
     ) {
-        if ($toleranceSeconds < 0 || $toleranceSeconds > self::MAXIMUM_TOLERANCE_SECONDS) {
-            throw new \InvalidArgumentException('Stripe webhook tolerance must be between 0 and 86400 seconds');
+        // Stripe: "Don't use a tolerance value of 0" (https://docs.stripe.com/webhooks);
+        // with clock skew it refuses nearly every delivery.
+        if ($toleranceSeconds < 1 || $toleranceSeconds > self::MAXIMUM_TOLERANCE_SECONDS) {
+            throw new \InvalidArgumentException('Stripe webhook tolerance must be between 1 and 86400 seconds');
         }
 
         $this->toleranceSeconds = $toleranceSeconds;

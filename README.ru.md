@@ -18,11 +18,18 @@ Stripe SDK и зависимостей от фреймворка.
 - PHP 8.3-8.5 с `ext-filter` (и `ext-mbstring`, его требует `rasuvaeff/schema`)
 - `rasuvaeff/payments` `^0.3`
 - `rasuvaeff/schema` — разбирает ответы Stripe и тела вебхуков; он приносит
-  `rasuvaeff/property-testing-core` в рантайм-зависимости. PHP 8.6 появится,
-  когда его поддержит `rasuvaeff/schema`.
+  `rasuvaeff/property-testing-core` в рантайм-зависимости.
 - PSR-17 фабрики запросов/потоков, `TransportInterface` и часы PSR-20
 
+**PHP 8.6 пока нет.** `rasuvaeff/schema` поддерживает PHP 8.3-8.5; адаптер
+добавит 8.6, когда его поддержат зависимости, а адаптер PayPal уже на нём
+работает.
+
 По умолчанию адаптер фиксирует Stripe API `2026-07-29.dahlia`.
+`StripeGatewayConfig` принимает другой `apiVersion` только из той же серии
+`dahlia` (например `2026-08-26.dahlia`) и бросает `InvalidArgumentException`
+для любой другой серии: формы ответов и событий следуют серии, и другой серии
+Stripe API нужна другая версия этого адаптера.
 
 ## Установка
 
@@ -279,7 +286,7 @@ $mapper = new StripeWebhookPayloadMapper();
 
 Передайте эти компоненты в `Rasuvaeff\Payments\WebhookProcessor`. Валидатор
 использует HMAC-SHA256, constant-time сравнение и стандартный допуск времени 300
-секунд. Маппинг поддерживает `payment_intent.*` и `refund.*`. Другие
+секунд (от 1 до 86400 секунд; 0 Stripe использовать не советует). Маппинг поддерживает `payment_intent.*` и `refund.*`. Другие
 синтаксически корректные события Stripe распознаются и возвращаются как
 unsupported, чтобы приложение могло осознанно подтвердить их получение.
 
@@ -290,7 +297,9 @@ unsupported, чтобы приложение могло осознанно по�
 (`charge.dispute.*`) и `charge.refunded` не маппятся: чарджбэки вне рамок
 адаптера, а возврат из Dashboard виден через `refund.*`. Форма события
 следует версии API endpoint'а, а не версии, зафиксированной адаптером, поэтому
-создавайте endpoint с той же версией (`2026-07-29.dahlia`). Пейлоад, который
+создавайте endpoint с версией серии `dahlia` (`2026-07-29.dahlia`). Событие,
+чей `api_version` другой серии, — `MalformedResponseException` с этой версией.
+Пейлоад, который
 адаптер не может прочитать, — `MalformedResponseException` с JSON-путём; ядро
 превращает его в терминальный `RejectedWebhookEvent`.
 

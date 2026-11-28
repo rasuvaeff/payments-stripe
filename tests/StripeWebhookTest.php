@@ -13,6 +13,7 @@ use Rasuvaeff\Payments\RefundState;
 use Rasuvaeff\Payments\UnsupportedWebhookEventException;
 use Rasuvaeff\Payments\ValidWebhook;
 use Rasuvaeff\Payments\WebhookInput;
+use Rasuvaeff\PaymentsStripe\Internal\StripeWebhookPayload;
 use Rasuvaeff\PaymentsStripe\StripeWebhookEventRecognizer;
 use Rasuvaeff\PaymentsStripe\StripeWebhookEventTypeExtractor;
 use Rasuvaeff\PaymentsStripe\StripeWebhookPayloadMapper;
@@ -32,6 +33,7 @@ use Testo\Test;
 #[Covers(StripeWebhookEventTypeExtractor::class)]
 #[Covers(StripeWebhookEventRecognizer::class)]
 #[Covers(StripeWebhookPayloadMapper::class)]
+#[Covers(StripeWebhookPayload::class)]
 final class StripeWebhookTest
 {
     private const int NOW = 1_785_686_500;
@@ -305,6 +307,30 @@ final class StripeWebhookTest
         yield 'absent' => ['{"id":"evt_1"}'];
         yield 'not a string' => ['{"id":"evt_1","type":7}'];
         yield 'empty string' => ['{"id":"evt_1","type":""}'];
+        // The extractor runs outside the processor's mapping guard: a throw
+        // would be answered 503 and redelivered forever (core 0.3 contract).
+        yield 'invalid JSON' => ['{"id":'];
+        yield 'JSON list' => ['["payment_intent.succeeded"]'];
+        yield 'JSON scalar' => ['"payment_intent.succeeded"'];
+        yield 'integer keys' => ['{"0":"payment_intent.succeeded"}'];
+    }
+
+    /**
+     * A value the core value objects refuse (here a 256-byte status) is a
+     * malformed payload: terminal, acknowledged, never the bare
+     * `InvalidArgumentException` that releases the claim and gets 503.
+     */
+    public function wrapsValueObjectErrorsAsMalformed(): void
+    {
+        $body = '{"id":"evt_1","created":1785686402,"type":"payment_intent.succeeded",'
+            . '"data":{"object":{"id":"pi_1","status":"' . str_repeat('s', 256) . '"}}}';
+
+        Expect::exception(MalformedResponseException::class)
+            ->withMessage('Stripe response contains a value the payment contract rejects: Observed raw status must not exceed 255 bytes');
+        (new StripeWebhookPayloadMapper())->map(
+            input: $this->input(body: $body),
+            type: new ProviderEventType(provider: $this->provider(), name: 'payment_intent.succeeded'),
+        );
     }
 
     public function reportsRecognizedButUnsupportedEvents(): void

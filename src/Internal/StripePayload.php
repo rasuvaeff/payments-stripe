@@ -64,23 +64,30 @@ final class StripePayload
         }
 
         if ($payload[$key] instanceof \stdClass) {
-            return get_object_vars($payload[$key]);
+            return self::stringKeyed(value: get_object_vars($payload[$key]), key: $key);
         }
 
         if (is_array($payload[$key]) && !array_is_list($payload[$key])) {
-            foreach (array_keys($payload[$key]) as $objectKey) {
-                if (!is_string($objectKey)) {
-                    throw new MalformedResponseException('Stripe response field "' . $key . '" must be an object or null');
-                }
-            }
-
-            /** @var array<string, mixed> $object */
-            $object = $payload[$key];
-
-            return $object;
+            return self::stringKeyed(value: $payload[$key], key: $key);
         }
 
         throw new MalformedResponseException('Stripe response field "' . $key . '" must be an object or null');
+    }
+
+    /**
+     * @param array<array-key, mixed> $value
+     * @return array<string, mixed>
+     */
+    private static function stringKeyed(array $value, string $key): array
+    {
+        foreach (array_keys($value) as $objectKey) {
+            if (!is_string($objectKey)) {
+                throw new MalformedResponseException('Stripe response field "' . $key . '" must be an object or null');
+            }
+        }
+
+        /** @var array<string, mixed> $value */
+        return $value;
     }
 
     /**

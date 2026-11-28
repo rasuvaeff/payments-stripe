@@ -34,17 +34,21 @@ use Rasuvaeff\Payments\ThreeDsCapability;
 use Rasuvaeff\Payments\TransportInterface;
 use Rasuvaeff\Payments\WebhookCapability;
 use Rasuvaeff\PaymentsStripe\ConfirmOnClient;
+use Rasuvaeff\PaymentsStripe\Internal\StripeProvider;
+use Rasuvaeff\PaymentsStripe\Internal\StripeVocabulary;
 use Rasuvaeff\PaymentsStripe\StripeCredentials;
 use Rasuvaeff\PaymentsStripe\StripeGateway;
 use Rasuvaeff\PaymentsStripe\StripeGatewayConfig;
 use Rasuvaeff\PaymentsTesting\CancelGatewayAssertions;
 use Rasuvaeff\PaymentsTesting\CaptureGatewayAssertions;
+use Rasuvaeff\PaymentsTesting\ConfirmGatewayAssertions;
 use Rasuvaeff\PaymentsTesting\PaymentGatewayAssertions;
 use Rasuvaeff\PaymentsTesting\RefundGatewayAssertions;
 use Rasuvaeff\Understudy\Arg;
 use Rasuvaeff\Understudy\Understudy;
 use Testo\Assert;
 use Testo\Codecov\Covers;
+use Testo\Data\DataProvider;
 use Testo\Expect;
 use Testo\Test;
 
@@ -53,6 +57,8 @@ use function Rasuvaeff\Understudy\when;
 
 #[Test]
 #[Covers(StripeGateway::class)]
+#[Covers(StripeProvider::class)]
+#[Covers(StripeVocabulary::class)]
 final class StripeGatewayTest
 {
     public function createsPaymentWithStripeFormAndContract(): void
@@ -125,21 +131,147 @@ final class StripeGatewayTest
         ]);
     }
 
-    public function exposesTheClientSecretWhenClientConfirmationRemains(): void
+    /**
+     * Stripe refuses a client-side confirmation of a manual intent ("All
+     * payment attempts must be made using a secret key"), so the client
+     * secret is not offered; confirmPayment() confirms it server-side
+     * (review 2026-11-28, S-B4).
+     */
+    public function confirmsAManualIntentOnTheServerInsteadOfTheClient(): void
     {
-        $transport = $this->transport('payment-intent-requires-confirmation');
+        $transport = $this->transportReturning(
+            $this->response('payment-intent-requires-confirmation-manual'),
+            $this->response('payment-intent-succeeded'),
+            $this->response('payment-intent-succeeded'),
+        );
         $gateway = $this->gateway(transport: $transport);
-        $attempt = $gateway->createPayment(request: new CreatePaymentRequest(
+        $created = $gateway->createPayment(request: new CreatePaymentRequest(
             operationId: new OperationId(value: 'op_manual_confirmation'),
             amount: new Money(minorUnits: 2599, currency: 'USD'),
             paymentMethod: new PaymentMethodReference(id: 'pm_fixture'),
             confirmationMethod: ConfirmationMethod::Manual,
         ));
 
+        Assert::same($created->state, PaymentState::Pending);
+        Assert::null($created->nextAction);
+
+        $confirmed = ConfirmGatewayAssertions::assertConfirmPaymentIdempotency(
+            gateway: $gateway,
+            request: new PaymentOperationRequest(
+                operationId: new OperationId(value: 'op_confirm'),
+                payment: $this->paymentReference(),
+                idempotencyKey: 'idem_confirm',
+            ),
+        );
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 3);
+        $confirm = $sent->last();
+
+        Assert::same($confirmed->state, PaymentState::Succeeded);
+        Assert::same($confirm->getMethod(), 'POST');
+        Assert::same((string) $confirm->getUri(), 'https://api.stripe.com/v1/payment_intents/pi_fixtureSucceeded/confirm');
+        Assert::same($confirm->getHeaderLine('Idempotency-Key'), 'idem_confirm');
+        Assert::same((string) $confirm->getBody(), '');
+    }
+
+    public function exposesTheClientSecretWhenClientConfirmationRemains(): void
+    {
+        $transport = $this->transport('payment-intent-requires-confirmation');
+        $gateway = $this->gateway(transport: $transport);
+        $attempt = $gateway->createPayment(request: $this->createRequest(operation: 'op_client_confirmation'));
+
         Assert::same($attempt->state, PaymentState::Pending);
         Assert::instanceOf($attempt->nextAction, ConfirmOnClient::class);
-        Assert::same($attempt->nextAction->clientSecret, 'pi_fixtureConfirmation_secret_test');
+        Assert::same($attempt->nextAction->clientSecret(), 'pi_fixtureConfirmation_secret_test');
         Assert::same($attempt->nextAction->type(), 'confirm_on_client');
+    }
+
+    public function refusesManualConfirmationInTheDeferredFlowBeforeAnyRequest(): void
+    {
+        $transport = Understudy::for(TransportInterface::class);
+
+        try {
+            $this->gateway(transport: $transport)->createPayment(request: new CreatePaymentRequest(
+                operationId: new OperationId(value: 'op_deferred_manual'),
+                amount: new Money(minorUnits: 2599, currency: 'USD'),
+                confirmationMethod: ConfirmationMethod::Manual,
+            ));
+            Assert::fail('Expected the deferred manual flow to be refused');
+        } catch (\InvalidArgumentException $exception) {
+            Assert::same(
+                $exception->getMessage(),
+                'Stripe manual confirmation needs a payment method; the deferred flow is confirmed on the client',
+            );
+        }
+
+        verify(fn() => $transport->send(Arg::any()), times: 0);
+    }
+
+    /**
+     * `Money` counts ISO 4217 minor units; Stripe keeps ISK two-decimal, so
+     * 5000 ISK goes out as 500000 and comes back as 5000
+     * (https://docs.stripe.com/currencies#special-cases; review S-B1).
+     */
+    public function sendsAndReadsIskInStripesTwoDecimalForm(): void
+    {
+        $transport = $this->transport('payment-intent-isk-succeeded');
+        $attempt = $this->gateway(transport: $transport)->createPayment(request: new CreatePaymentRequest(
+            operationId: new OperationId(value: 'op_isk'),
+            amount: new Money(minorUnits: 5000, currency: 'ISK'),
+            paymentMethod: new PaymentMethodReference(id: 'pm_fixture'),
+        ));
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+        parse_str((string) $sent->last()->getBody(), $form);
+
+        Assert::same($form['amount'] ?? null, '500000');
+        Assert::same($form['currency'] ?? null, 'isk');
+        Assert::true($attempt->amount->equals(new Money(minorUnits: 5000, currency: 'ISK')));
+    }
+
+    #[DataProvider('unrepresentableAmountProvider')]
+    public function refusesAnAmountStripeCannotRepresentBeforeAnyRequest(\Closure $call): void
+    {
+        $transport = Understudy::for(TransportInterface::class);
+
+        try {
+            $call($this->gateway(transport: $transport), $this->paymentReference());
+            Assert::fail('Expected the amount to be refused');
+        } catch (\InvalidArgumentException $exception) {
+            Assert::same($exception->getMessage(), 'Stripe accepts KWD amounts only in multiples of 10 minor units');
+        }
+
+        verify(fn() => $transport->send(Arg::any()), times: 0);
+    }
+
+    /** @return iterable<string, array{\Closure(StripeGateway, PaymentReference): mixed}> */
+    public static function unrepresentableAmountProvider(): iterable
+    {
+        $kwd = new Money(minorUnits: 5124, currency: 'KWD');
+
+        yield 'create' => [static fn(StripeGateway $gateway): mixed => $gateway->createPayment(request: new CreatePaymentRequest(
+            operationId: new OperationId(value: 'op_kwd'),
+            amount: $kwd,
+            paymentMethod: new PaymentMethodReference(id: 'pm_fixture'),
+        ))];
+        yield 'capture' => [static fn(StripeGateway $gateway, PaymentReference $payment): mixed => $gateway->capturePayment(request: new CapturePaymentRequest(
+            operationId: new OperationId(value: 'op_kwd'),
+            payment: $payment,
+            amount: $kwd,
+        ))];
+        yield 'refund' => [static fn(StripeGateway $gateway, PaymentReference $payment): mixed => $gateway->createRefund(request: new CreateRefundRequest(
+            operationId: new OperationId(value: 'op_kwd'),
+            payment: $payment,
+            amount: $kwd,
+        ))];
+    }
+
+    public function reportsNoRateLimitRemainingBecauseStripeSendsNone(): void
+    {
+        $attempt = $this->gateway(transport: $this->transport('payment-intent-succeeded'))
+            ->createPayment(request: $this->createRequest(operation: 'op_rate_limit'));
+
+        Assert::null($attempt->requestInfo->rateLimitRemaining);
     }
 
     /**
@@ -171,7 +303,7 @@ final class StripeGatewayTest
         ]);
         Assert::same($attempt->state, PaymentState::RequiresPaymentMethod);
         Assert::instanceOf($attempt->nextAction, ConfirmOnClient::class);
-        Assert::same($attempt->nextAction->clientSecret, 'pi_fixtureDeferred_secret_test');
+        Assert::same($attempt->nextAction->clientSecret(), 'pi_fixtureDeferred_secret_test');
     }
 
     public function prefersASpecificNextActionOverTheClientSecret(): void

@@ -34,7 +34,18 @@ final readonly class StripeWebhookPayloadMapper implements WebhookPayloadMapperI
             throw new \InvalidArgumentException('Stripe webhook mapper requires the stripe provider');
         }
 
-        $payload = StripeWebhookPayload::decode(input: $input);
+        try {
+            return $this->mapPayload(payload: StripeWebhookPayload::decode(input: $input), type: $type);
+        } catch (\InvalidArgumentException $exception) {
+            throw StripeResponseMapper::malformed(exception: $exception);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private function mapPayload(array $payload, ProviderEventType $type): ObservedPaymentEvent
+    {
         $this->assertOwnAccount(payload: $payload);
         $eventId = StripePayload::string(payload: $payload, key: 'id');
         $this->assertId(id: $eventId, prefix: StripeVocabulary::EVENT_ID_PREFIX, name: 'Stripe event id');

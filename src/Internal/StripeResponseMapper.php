@@ -34,6 +34,58 @@ final readonly class StripeResponseMapper
         OperationId $operationId,
         ProviderRequestInfo $requestInfo,
     ): PaymentAttempt {
+        try {
+            return $this->buildPaymentAttempt(payload: $payload, operationId: $operationId, requestInfo: $requestInfo);
+        } catch (\InvalidArgumentException $exception) {
+            throw self::malformed(exception: $exception);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    public function refundAttempt(
+        array $payload,
+        OperationId $operationId,
+        ProviderRequestInfo $requestInfo,
+        ?PaymentReference $fallbackPayment = null,
+        ?Money $requestedAmount = null,
+    ): RefundAttempt {
+        try {
+            return $this->buildRefundAttempt(
+                payload: $payload,
+                operationId: $operationId,
+                requestInfo: $requestInfo,
+                fallbackPayment: $fallbackPayment,
+                requestedAmount: $requestedAmount,
+            );
+        } catch (\InvalidArgumentException $exception) {
+            throw self::malformed(exception: $exception);
+        }
+    }
+
+    /**
+     * A core value object refused a provider value (an oversized id, a
+     * malformed URL, an empty client secret). Only MalformedResponseException
+     * is terminal for the webhook pipeline and tells a caller the provider
+     * answered something this adapter cannot represent.
+     */
+    public static function malformed(\InvalidArgumentException $exception): MalformedResponseException
+    {
+        return new MalformedResponseException(
+            'Stripe response contains a value the payment contract rejects: ' . $exception->getMessage(),
+            previous: $exception,
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private function buildPaymentAttempt(
+        array $payload,
+        OperationId $operationId,
+        ProviderRequestInfo $requestInfo,
+    ): PaymentAttempt {
         $id = StripePayload::string(payload: $payload, key: 'id');
         $this->assertId(id: $id, prefix: StripeVocabulary::PAYMENT_INTENT_ID_PREFIX, name: 'Stripe PaymentIntent id');
         $status = StripePayload::string(payload: $payload, key: 'status');
@@ -59,12 +111,12 @@ final readonly class StripeResponseMapper
     /**
      * @param array<string, mixed> $payload
      */
-    public function refundAttempt(
+    private function buildRefundAttempt(
         array $payload,
         OperationId $operationId,
         ProviderRequestInfo $requestInfo,
-        ?PaymentReference $fallbackPayment = null,
-        ?Money $requestedAmount = null,
+        ?PaymentReference $fallbackPayment,
+        ?Money $requestedAmount,
     ): RefundAttempt {
         $id = StripePayload::string(payload: $payload, key: 'id');
         $this->assertId(id: $id, prefix: StripeVocabulary::REFUND_ID_PREFIX, name: 'Stripe refund id');
@@ -111,7 +163,6 @@ final readonly class StripeResponseMapper
         return new ProviderRequestInfo(
             receivedAt: $receivedAt,
             requestId: $requestId !== '' ? $requestId : null,
-            rateLimitRemaining: $this->nonNegativeHeader(response: $response, name: 'Stripe-Rate-Limit-Remaining'),
             retryAfterSeconds: $this->nonNegativeHeader(response: $response, name: 'Retry-After'),
         );
     }
@@ -154,14 +205,10 @@ final readonly class StripeResponseMapper
      */
     public static function money(array $payload): Money
     {
-        $minorUnits = StripePayload::integer(payload: $payload, key: 'amount');
-        $currency = strtoupper(StripePayload::string(payload: $payload, key: 'currency'));
-
-        try {
-            return new Money(minorUnits: $minorUnits, currency: $currency);
-        } catch (\InvalidArgumentException $exception) {
-            throw new MalformedResponseException('Stripe response contains invalid money', previous: $exception);
-        }
+        return StripeAmount::fromWire(
+            amount: StripePayload::integer(payload: $payload, key: 'amount'),
+            currency: strtoupper(StripePayload::string(payload: $payload, key: 'currency')),
+        );
     }
 
     /**
@@ -240,10 +287,14 @@ final readonly class StripeResponseMapper
         }
 
         if (
-            $state !== PaymentState::Pending
-            && $state !== PaymentState::RequiresAction
-            && $state !== PaymentState::RequiresPaymentMethod
+            !in_array($state, [PaymentState::Pending, PaymentState::RequiresAction, PaymentState::RequiresPaymentMethod], strict: true)
         ) {
+            return null;
+        }
+
+        // Stripe refuses a client-side confirmation of a manual intent: it is
+        // confirmed with the secret key through confirmPayment().
+        if (($payload['confirmation_method'] ?? null) === 'manual') {
             return null;
         }
 

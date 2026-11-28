@@ -1,0 +1,12 @@
+{
+    "id": "pi_fixtureManual",
+    "object": "payment_intent",
+    "amount": 2599,
+    "currency": "usd",
+    "created": 1785686400,
+    "status": "requires_confirmation",
+    "confirmation_method": "manual",
+    "last_payment_error": null,
+    "next_action": null,
+    "client_secret": "pi_fixtureManual_secret_test"
+}

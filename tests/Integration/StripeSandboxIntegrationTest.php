@@ -20,6 +20,7 @@ use Rasuvaeff\PaymentsStripe\StripeCredentials;
 use Rasuvaeff\PaymentsStripe\StripeGateway;
 use Testo\Assert;
 use Testo\Codecov\CoversNothing;
+use Testo\Core\Exception\SkipTest;
 use Testo\Test;
 
 #[Test]
@@ -33,13 +34,19 @@ final class StripeSandboxIntegrationTest
         $secretKey = \getenv('STRIPE_SECRET_KEY');
 
         if ($secretKey === false || $secretKey === '') {
-            return;
+            throw new SkipTest('STRIPE_SECRET_KEY is not set; the sandbox suite never runs without a test-mode key');
+        }
+
+        $credentials = new StripeCredentials(secretKey: $secretKey);
+
+        if (!$credentials->isTestMode()) {
+            throw new SkipTest('STRIPE_SECRET_KEY is not a test-mode key (sk_test_ or rk_test_); refusing to call live Stripe');
         }
 
         $factory = new Psr17Factory();
         $gateway = new StripeGateway(
-            credentials: new StripeCredentials(secretKey: (string) $secretKey),
-            transport: new Psr18Transport(client: new \Nyholm\Psr7\Client()),
+            credentials: $credentials,
+            transport: new Psr18Transport(client: new \GuzzleHttp\Client(['timeout' => 30, 'http_errors' => false])),
             requestBuilder: new FormRequestBuilder(requestFactory: $factory, streamFactory: $factory),
             responseDecoder: new JsonResponseDecoder(),
             clock: new SystemClock(),

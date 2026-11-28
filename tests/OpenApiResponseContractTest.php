@@ -267,7 +267,7 @@ final class OpenApiResponseContractTest
                 operationId: new OperationId(value: 'op_openapi'),
                 payment: $this->paymentReference('pi_openapifixture'),
             ));
-            Assert::true(actual: false, message: 'Expected a provider exception for status ' . (string) $case['status']);
+            Assert::true(actual: false, message: 'Expected a provider exception for status ' . $case['status']);
         } catch (PaymentException $exception) {
             Assert::false($exception instanceof MalformedResponseException);
         }

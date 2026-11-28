@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\PaymentsStripe;
 
-use Rasuvaeff\Payments\Internal\Assert;
 use Rasuvaeff\Payments\NextAction;
 
 /**
@@ -23,15 +22,32 @@ final readonly class ConfirmOnClient implements NextAction
     private const int MAXIMUM_LENGTH = 512;
 
     /** @var non-empty-string */
-    public string $clientSecret;
+    private string $clientSecret;
 
     public function __construct(
         #[\SensitiveParameter]
         string $clientSecret,
     ) {
-        Assert::nonEmpty(value: $clientSecret, name: 'Client secret', maximumLength: self::MAXIMUM_LENGTH);
+        if ($clientSecret === '') {
+            throw new \InvalidArgumentException('Client secret must not be empty');
+        }
+
+        if (strlen($clientSecret) > self::MAXIMUM_LENGTH) {
+            throw new \InvalidArgumentException('Client secret must not exceed ' . self::MAXIMUM_LENGTH . ' bytes');
+        }
 
         $this->clientSecret = $clientSecret;
+    }
+
+    /**
+     * The value for Stripe.js. A private property keeps it out of
+     * `json_encode()`, `var_export()` and `(array)` dumps of an attempt.
+     *
+     * @return non-empty-string
+     */
+    public function clientSecret(): string
+    {
+        return $this->clientSecret;
     }
 
     /**

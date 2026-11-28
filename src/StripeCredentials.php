@@ -41,7 +41,7 @@ final readonly class StripeCredentials
 
     public function isTestMode(): bool
     {
-        return str_starts_with($this->secretKey, 'sk_test_');
+        return str_starts_with($this->secretKey, 'sk_test_') || str_starts_with($this->secretKey, 'rk_test_');
     }
 
     /**

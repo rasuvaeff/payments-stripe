@@ -10,6 +10,7 @@ use Rasuvaeff\Payments\CapabilitySet;
 use Rasuvaeff\Payments\CaptureGatewayInterface;
 use Rasuvaeff\Payments\CapturePaymentRequest;
 use Rasuvaeff\Payments\ConfirmationMethod;
+use Rasuvaeff\Payments\ConfirmGatewayInterface;
 use Rasuvaeff\Payments\CreatePaymentRequest;
 use Rasuvaeff\Payments\CreateRefundRequest;
 use Rasuvaeff\Payments\CustomerReference;
@@ -34,6 +35,7 @@ use Rasuvaeff\Payments\SandboxCapability;
 use Rasuvaeff\Payments\ThreeDsCapability;
 use Rasuvaeff\Payments\TransportInterface;
 use Rasuvaeff\Payments\WebhookCapability;
+use Rasuvaeff\PaymentsStripe\Internal\StripeAmount;
 use Rasuvaeff\PaymentsStripe\Internal\StripeProvider;
 use Rasuvaeff\PaymentsStripe\Internal\StripeResponseMapper;
 use Rasuvaeff\PaymentsStripe\Internal\StripeVocabulary;
@@ -47,6 +49,7 @@ final readonly class StripeGateway implements
     PaymentGatewayInterface,
     CaptureGatewayInterface,
     CancelGatewayInterface,
+    ConfirmGatewayInterface,
     RefundGatewayInterface
 {
     private const array REFUND_REASONS = ['duplicate', 'fraudulent', 'requested_by_customer'];
@@ -95,7 +98,7 @@ final readonly class StripeGateway implements
     {
         $paymentMethod = $request->paymentMethod;
         $data = [
-            'amount' => $request->amount->minorUnits,
+            'amount' => StripeAmount::toWire(money: $request->amount),
             'currency' => strtolower($request->amount->currency),
             'capture_method' => $request->captureMethod->value,
             'confirmation_method' => $request->confirmationMethod->value,
@@ -106,6 +109,7 @@ final readonly class StripeGateway implements
             $data[StripeVocabulary::PAYMENT_METHOD] = $paymentMethod->id;
             $data['confirm'] = $request->confirmationMethod === ConfirmationMethod::Automatic ? 'true' : 'false';
         } else {
+            $this->assertDeferredConfirmation(method: $request->confirmationMethod);
             $data['automatic_payment_methods[enabled]'] = 'true';
             $data['confirm'] = 'false';
         }
@@ -160,14 +164,38 @@ final readonly class StripeGateway implements
         $data = [];
 
         if ($request->amount instanceof Money) {
+            $wireAmount = StripeAmount::toWire(money: $request->amount);
             $this->assertPaymentCurrency(payment: $request->payment, amount: $request->amount, operation: 'capture');
-            $data['amount_to_capture'] = $request->amount->minorUnits;
+            $data['amount_to_capture'] = $wireAmount;
         }
 
         [$payload, $requestInfo] = $this->send(
             method: 'POST',
             path: '/v1/payment_intents/' . $request->payment->id . '/capture',
             data: $data,
+            idempotencyKey: $request->idempotencyKey,
+        );
+
+        return $this->mapper->paymentAttempt(
+            payload: $payload,
+            operationId: $request->operationId,
+            requestInfo: $requestInfo,
+        );
+    }
+
+    /**
+     * Confirms an intent created with {@see ConfirmationMethod::Manual} and a
+     * payment method. Stripe requires such an intent to be confirmed with the
+     * secret key (https://docs.stripe.com/api/payment_intents/create#create_payment_intent-confirmation_method),
+     * so the browser's client secret cannot do it.
+     */
+    #[\Override]
+    public function confirmPayment(PaymentOperationRequest $request): PaymentAttempt
+    {
+        $this->assertPaymentReference(reference: $request->payment);
+        [$payload, $requestInfo] = $this->send(
+            method: 'POST',
+            path: '/v1/payment_intents/' . $request->payment->id . '/confirm',
             idempotencyKey: $request->idempotencyKey,
         );
 
@@ -202,8 +230,9 @@ final readonly class StripeGateway implements
         $data = [StripeVocabulary::PAYMENT_INTENT => $request->payment->id];
 
         if ($request->amount instanceof Money) {
+            $wireAmount = StripeAmount::toWire(money: $request->amount);
             $this->assertPaymentCurrency(payment: $request->payment, amount: $request->amount, operation: 'refund');
-            $data['amount'] = $request->amount->minorUnits;
+            $data['amount'] = $wireAmount;
         }
 
         if ($request->reason instanceof RefundReason) {
@@ -337,6 +366,22 @@ final readonly class StripeGateway implements
             || preg_match('/^' . preg_quote(StripeVocabulary::PAYMENT_METHOD_ID_PREFIX, '/') . '[A-Za-z0-9]+\z/', $id) !== 1
         ) {
             throw new \InvalidArgumentException('Stripe payment method must use a pm_ id and payment_method kind');
+        }
+    }
+
+    /**
+     * A deferred intent (no payment method) is confirmed by Stripe.js with
+     * the client secret, which Stripe refuses for `confirmation_method=manual`
+     * ("All payment attempts must be made using a secret key"), and there is
+     * no payment method for {@see confirmPayment()} to confirm with. Created
+     * anyway, the intent could never be paid.
+     */
+    private function assertDeferredConfirmation(ConfirmationMethod $method): void
+    {
+        if ($method === ConfirmationMethod::Manual) {
+            throw new \InvalidArgumentException(
+                'Stripe manual confirmation needs a payment method; the deferred flow is confirmed on the client',
+            );
         }
     }
 

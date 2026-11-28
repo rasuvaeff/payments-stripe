@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\PaymentsStripe\Tests;
 
-use Nyholm\Psr7\Factory\Psr17Factory;
 use Psr\Http\Client\ClientInterface;
 use Rasuvaeff\Payments\ObservedPaymentEvent;
 use Rasuvaeff\Payments\PaymentProvider;
@@ -29,7 +28,6 @@ final class StripeWebhookProcessorFactoryTest
 
     public function assemblesAWorkingWebhookPipeline(): void
     {
-        $factory = new Psr17Factory();
         $client = Understudy::for(ClientInterface::class);
         $eventStore = new InMemoryEventStore();
         $queue = new RecordingQueue();
@@ -108,7 +106,7 @@ final class InMemoryEventStore implements WebhookEventStoreInterface
     }
 }
 
-final class QueuedAcceptance implements WebhookEventAcceptanceInterface
+final readonly class QueuedAcceptance implements WebhookEventAcceptanceInterface
 {
     public function __construct(private WebhookEventQueueInterface $queue) {}
 

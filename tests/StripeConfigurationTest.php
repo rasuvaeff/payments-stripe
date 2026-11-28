@@ -34,6 +34,9 @@ final class StripeConfigurationTest
         ]);
         Assert::true($credentials->isTestMode());
         Assert::false((new StripeCredentials(secretKey: 'sk_live_fixture'))->isTestMode());
+        // Restricted test keys are test mode too (review 2026-11-28, S-C2).
+        Assert::true((new StripeCredentials(secretKey: 'rk_test_fixture'))->isTestMode());
+        Assert::false((new StripeCredentials(secretKey: 'rk_live_fixture'))->isTestMode());
     }
 
     public function exposesPinnedApiDefaults(): void

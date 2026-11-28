@@ -10,6 +10,7 @@ use Rasuvaeff\Payments\OperationId;
 use Rasuvaeff\Payments\PaymentState;
 use Rasuvaeff\Payments\ProviderRequestInfo;
 use Rasuvaeff\Payments\RefundState;
+use Rasuvaeff\PaymentsStripe\Internal\StripePayload;
 use Rasuvaeff\PaymentsStripe\Internal\StripeResponseMapper;
 use Rasuvaeff\PropertyTesting\Classify;
 use Rasuvaeff\PropertyTesting\Property;
@@ -21,6 +22,7 @@ use Testo\Test;
 
 #[Test]
 #[Covers(StripeResponseMapper::class)]
+#[Covers(StripePayload::class)]
 final class StripeMappingTest
 {
     #[DataProvider('paymentStateProvider')]
@@ -131,5 +133,46 @@ final class StripeMappingTest
         yield 'empty noise' => [''];
         yield 'near-known payment status' => ['succeeded_'];
         yield 'numeric noise' => ['123'];
+    }
+
+    /**
+     * A value a core value object refuses — here a redirect that is not
+     * HTTPS — is a malformed answer, not a bare `InvalidArgumentException`
+     * (core 0.3 contract: mappers convert value-object errors).
+     */
+    public function wrapsValueObjectErrorsAsMalformed(): void
+    {
+        Expect::exception(MalformedResponseException::class)
+            ->withMessage('Stripe response contains a value the payment contract rejects: Redirect URL must be an absolute HTTPS URL');
+        (new StripeResponseMapper())->paymentAttempt(
+            payload: [
+                'id' => 'pi_1',
+                'amount' => 100,
+                'currency' => 'usd',
+                'created' => 1785686400,
+                'status' => 'requires_action',
+                'next_action' => ['type' => 'redirect_to_url', 'redirect_to_url' => ['url' => 'http://insecure.test']],
+            ],
+            operationId: new OperationId(value: 'op_vo'),
+            requestInfo: new ProviderRequestInfo(receivedAt: new \DateTimeImmutable('@1785686500')),
+        );
+    }
+
+    public function wrapsRefundValueObjectErrorsAsMalformed(): void
+    {
+        Expect::exception(MalformedResponseException::class)
+            ->withMessage('Stripe response contains a value the payment contract rejects: Raw refund status must not exceed 255 bytes');
+        (new StripeResponseMapper())->refundAttempt(
+            payload: [
+                'id' => 're_1',
+                'amount' => 100,
+                'currency' => 'usd',
+                'created' => 1785686400,
+                'status' => str_repeat('s', 256),
+                'payment_intent' => 'pi_1',
+            ],
+            operationId: new OperationId(value: 'op_vo'),
+            requestInfo: new ProviderRequestInfo(receivedAt: new \DateTimeImmutable('@1785686500')),
+        );
     }
 }

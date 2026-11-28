@@ -19,7 +19,7 @@ final class ConfirmOnClientTest
     {
         $action = new ConfirmOnClient(clientSecret: 'pi_1_secret_test');
 
-        Assert::same($action->clientSecret, 'pi_1_secret_test');
+        Assert::same($action->clientSecret(), 'pi_1_secret_test');
         Assert::same($action->type(), 'confirm_on_client');
     }
 
@@ -45,10 +45,28 @@ final class ConfirmOnClientTest
         $action = new ConfirmOnClient(clientSecret: 'pi_fixture_secret_test');
 
         Assert::same($action->__debugInfo(), ['clientSecret' => '[REDACTED]']);
-        Assert::same($action->clientSecret, 'pi_fixture_secret_test');
+        Assert::same($action->clientSecret(), 'pi_fixture_secret_test');
 
         Expect::exception(\LogicException::class);
         serialize($action);
+    }
+
+    public function acceptsTheBoundaryLengths(): void
+    {
+        Assert::same((new ConfirmOnClient(clientSecret: 's'))->clientSecret(), 's');
+        Assert::same((new ConfirmOnClient(clientSecret: str_repeat('s', 512)))->clientSecret(), str_repeat('s', 512));
+    }
+
+    /**
+     * `json_encode()` of a PaymentAttempt used to carry `client_secret` in clear
+     * because the property was public (review 2026-11-28, S-C6).
+     */
+    public function keepsTheClientSecretOutOfJsonAndArrayDumps(): void
+    {
+        $action = new ConfirmOnClient(clientSecret: 'pi_fixture_secret_test');
+
+        Assert::same(json_encode($action), '{}');
+        Assert::string(var_export(get_object_vars($action), true))->notContains('pi_fixture_secret_test');
     }
 
     public function refusesToBeRestoredFromSerializedState(): void

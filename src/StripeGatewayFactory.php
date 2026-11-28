@@ -21,8 +21,7 @@ use Rasuvaeff\Payments\Psr18Transport;
  * $gateway = StripeGatewayFactory::create(
  *     credentials: new StripeCredentials($_ENV['STRIPE_SECRET_KEY']),
  *     client: $psr18Client,
- *     requestFactory: $psr17Factory,
- *     streamFactory: $psr17Factory,
+ *     requestFactory: $psr17Factory, // RequestFactoryInterface & StreamFactoryInterface
  *     clock: $clock,
  * );
  * ```

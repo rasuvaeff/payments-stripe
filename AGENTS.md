@@ -102,6 +102,21 @@ make release-check
   `permissions: { contents: read }` and `persist-credentials: false`. Verify
   with `zizmor --persona=auditor .github/`.
 
+## Before the first tag
+
+The first release is 0.1.0; the release PR renames `## Unreleased` to
+`## 0.1.0 — date`. Order matters:
+
+- `rasuvaeff/payments` 0.3.0 and `rasuvaeff/payments-testing` 0.2.0 must be on
+  Packagist first. `composer.json` requires `^0.3` / `^0.2`; until they are
+  published every CI job fails at `composer install`, and the tag goes only on
+  a green CI. Locally the branches are consumed through a path-repository
+  overlay (`COMPOSER=composer.local.json`, git-excluded).
+- One `composer test:integration` run with a test-mode key (create, confirm,
+  refund; one-step confirm without `return_url`, the 402 shape), plus one
+  5 UGX payment sent as `amount=500` checked in the Dashboard (Stripe's page
+  lists UGX both as zero-decimal and as a two-decimal special case).
+
 ## When you finish
 
 - Update `README.md` and `README.ru.md` together, plus fixtures/examples when

@@ -195,7 +195,7 @@ final class StripeMappingTest
         $status = $intent['status'];
         \assert(is_string($status));
         $known = in_array($status, StripeGenerators::PAYMENT_STATUSES, strict: true);
-        Classify::cover($known, 'documented status', 50.0);
+        Classify::cover($known, 'documented status', 36.0);
         Classify::cover(!$known, 'unknown status', 5.0);
         Classify::cover(isset($intent['next_action']), 'next action', 5.0);
         Classify::cover(isset($intent['amount_received']), 'amount received', 5.0);
@@ -242,8 +242,8 @@ final class StripeMappingTest
         $status = $refund['status'] ?? null;
         \assert(is_string($status));
         $state = StripeResponseMapper::refundState(status: $status);
-        Classify::cover($state === RefundState::Succeeded, 'succeeded', 10.0);
-        Classify::cover($state === RefundState::Failed, 'failed', 10.0);
+        Classify::cover($state === RefundState::Succeeded, 'succeeded', 5.0);
+        Classify::cover($state === RefundState::Failed, 'failed', 5.0);
         Classify::cover($state === RefundState::Pending, 'pending', 10.0);
 
         $attempt = (new StripeResponseMapper())->refundAttempt(

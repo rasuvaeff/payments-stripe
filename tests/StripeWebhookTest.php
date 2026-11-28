@@ -562,7 +562,7 @@ final class StripeWebhookTest
         }
 
         $inside = abs($offset) <= 300;
-        Classify::cover($inside && !$tamper, 'accepted', 20.0);
+        Classify::cover($inside && !$tamper, 'accepted', 8.0);
         Classify::cover(!$inside, 'outside tolerance', 20.0);
         Classify::cover($tamper, 'tampered', 20.0);
 

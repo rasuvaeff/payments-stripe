@@ -31,7 +31,7 @@ runtime), PSR-18/PSR-17 (only via factories), and a PSR-20 clock.
 - An unreadable response or webhook object is `MalformedResponseException`
   naming the JSON path; the event-type extractor returns null for an unreadable
   body.
-- Stripe IDs are provider-specific: `pm_*`, `pi_*`, `re_*`, `cus_*`, `evt_*`.
+- Stripe IDs are provider-specific: `pm_*` (test shortcuts such as `pm_card_visa` included), `pi_*`, `re_*`, `cus_*`, `evt_*`.
 - Use `FormRequestBuilder`; Stripe endpoints consume form data.
 - API version defaults to `2026-07-29.dahlia`; `StripeGatewayConfig` accepts
   only `*.dahlia` versions (another series throws `InvalidArgumentException`:

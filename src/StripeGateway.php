@@ -365,7 +365,9 @@ final readonly class StripeGateway implements
     {
         if (
             ($kind !== null && $kind !== StripeVocabulary::PAYMENT_METHOD)
-            || preg_match('/^' . preg_quote(StripeVocabulary::PAYMENT_METHOD_ID_PREFIX, '/') . '[A-Za-z0-9]+\z/', $id) !== 1
+            // Underscore-separated words admit the test-mode shortcuts
+            // (`pm_card_visa`); the id only ever reaches the form body.
+            || preg_match('/^' . preg_quote(StripeVocabulary::PAYMENT_METHOD_ID_PREFIX, '/') . '[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*\z/', $id) !== 1
         ) {
             throw new \InvalidArgumentException('Stripe payment method must use a pm_ id and payment_method kind');
         }

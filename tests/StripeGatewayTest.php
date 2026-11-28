@@ -865,6 +865,51 @@ final class StripeGatewayTest
         Assert::same($form['confirm'] ?? null, 'false');
     }
 
+    /**
+     * Stripe's test-mode shortcuts (`pm_card_visa`, `pm_card_threeDSecure2Required`,
+     * https://docs.stripe.com/testing#cards) carry underscores after the
+     * prefix. Refusing them made the sandbox suite throw before its first
+     * request; a stripe-mock run found it. The id goes into the form body only.
+     */
+    #[DataProvider('paymentMethodIdProvider')]
+    public function acceptsStripeTestPaymentMethodShortcuts(string $id, bool $accepted): void
+    {
+        $transport = $this->transport('payment-intent-succeeded');
+
+        try {
+            $this->gateway(transport: $transport)->createPayment(request: new CreatePaymentRequest(
+                operationId: new OperationId(value: 'op_pm_shortcut'),
+                amount: new Money(minorUnits: 2599, currency: 'USD'),
+                paymentMethod: new PaymentMethodReference(id: $id, kind: 'payment_method'),
+            ));
+        } catch (\InvalidArgumentException $exception) {
+            Assert::false($accepted);
+            Assert::same($exception->getMessage(), 'Stripe payment method must use a pm_ id and payment_method kind');
+            Understudy::unused($transport);
+
+            return;
+        }
+
+        Assert::true($accepted);
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+        parse_str((string) $sent->last()->getBody(), $form);
+        Assert::same($form['payment_method'] ?? null, $id);
+    }
+
+    /** @return iterable<string, array{string, bool}> */
+    public static function paymentMethodIdProvider(): iterable
+    {
+        yield 'live id' => ['pm_1PgafyB7WZ01zgkW', true];
+        yield 'test shortcut' => ['pm_card_visa', true];
+        yield 'camel-case shortcut' => ['pm_card_threeDSecure2Required', true];
+        yield 'bare prefix' => ['pm_', false];
+        yield 'double underscore' => ['pm__visa', false];
+        yield 'trailing underscore' => ['pm_card_', false];
+        yield 'trailing newline' => ["pm_card_visa\n", false];
+        yield 'other prefix' => ['card_visa', false];
+    }
+
     public function enforcesAllProviderSpecificReferenceGrammars(): void
     {
         $transport = Understudy::for(TransportInterface::class);

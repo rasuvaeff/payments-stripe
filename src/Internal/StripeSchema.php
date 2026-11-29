@@ -23,13 +23,17 @@ use Rasuvaeff\Schema\Unknown;
  * in (`String must be at most N bytes`), so a value the schema accepts never
  * trips a value object and every generated payload maps.
  * Identifier patterns are re-checked with a `\z` anchor by the mappers, since
- * a schema pattern's `$` also matches before a trailing newline.
+ * a schema pattern's `$` also matches before a trailing newline; the redirect
+ * URL gets the same re-check through {@see self::assertRedirectUrl()}, because
+ * a schema pattern cannot carry `\z` at all (see the method's docblock).
  *
  * @internal
  */
 final class StripeSchema
 {
-    private const string URL_PATTERN = '^https://[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*(/[A-Za-z0-9._~/?=&%:-]*)?$';
+    private const string URL_SHAPE = '^https://[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*(/[A-Za-z0-9._~/?=&%:-]*)?';
+    private const string URL_PATTERN = self::URL_SHAPE . '$';
+    private const string URL_PATTERN_END_ANCHORED = self::URL_SHAPE . '\z';
 
     public static function paymentIntent(): SchemaInterface
     {
@@ -158,6 +162,23 @@ final class StripeSchema
         }
 
         return array_map(static fn(mixed $item): mixed => self::normalize(value: $item), $value);
+    }
+
+    /**
+     * The mapper's re-check of a `redirect_to_url.url`, the same shape the
+     * schema validates anchored by `\z` instead of `$`. A schema pattern
+     * cannot carry `\z` at all — the parity law requires the pattern to be
+     * generatable — so the anchored check lives here, next to the pattern it
+     * mirrors: `$` also matches before a single trailing newline, and a URL
+     * carrying one must not reach `RedirectToUrl`, whose own `httpsUrl` check
+     * reads a byte-agnostic parse_url result.
+     */
+    public static function assertRedirectUrl(string $url): void
+    {
+        // `#` delimiters: the shape carries `/` and cannot carry `#`.
+        if (preg_match('#' . self::URL_PATTERN_END_ANCHORED . '#', $url) !== 1) {
+            throw new MalformedResponseException('Stripe redirect URL has invalid format');
+        }
     }
 
     private static function id(string $prefix): SchemaInterface

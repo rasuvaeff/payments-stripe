@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+Review 2026-11-28 pass 3 fixes (#2).
+
+- **Fixed:** a `redirect_to_url.url` carrying a single trailing newline is refused with `MalformedResponseException`. The schema pattern ends in `$`, which in PCRE also matches before such a newline; the mappers already re-check every id and event type with a `\z` anchor for exactly this reason, and the redirect URL was the one value left unrechecked — `Assert::httpsUrl` reads a byte-agnostic parse_url result and would have carried it into `RedirectToUrl`. The re-check mirrors the schema shape (one shared `URL_SHAPE` constant), so the two cannot drift; schema generation parity is untouched.
+- **Fixed:** `StripeResponseMapper::requestInfo()` maps a refusal of the core `ProviderRequestInfo` (an over-long `Request-Id`) to `MalformedResponseException` instead of leaking the raw `InvalidArgumentException` (adapter contract: VO errors in a mapper become the terminal malformed exception).
+
 ## 0.1.0 — 2026-11-28
 
 Initial release. Requires PHP 8.3-8.5, `rasuvaeff/payments` `^0.3` and

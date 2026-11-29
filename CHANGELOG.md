@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.1.2 — 2026-11-29
 
 - **Fixed:** a `next_action.type` carrying a single trailing newline is refused with `MalformedResponseException` (#5). It was accepted into the `UseSdk` payload, and `redirect_to_url` followed by a newline skipped the redirect URL check. The 0.1.1 note naming the redirect URL as the one value left unrechecked was incomplete.
 

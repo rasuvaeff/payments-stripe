@@ -185,6 +185,37 @@ final class StripeMappingTest
     }
 
     /**
+     * The action type is anchored the same way: `$` lets one trailing newline
+     * through, and `redirect_to_url` followed by it would skip the redirect
+     * branch and its URL check.
+     */
+    #[DataProvider('trailingNewlineActionTypeProvider')]
+    public function refusesATrailingNewlineActionTypeAsMalformed(string $type): void
+    {
+        Expect::exception(MalformedResponseException::class)
+            ->withMessage('Stripe next action type has invalid format');
+        (new StripeResponseMapper())->paymentAttempt(
+            payload: [
+                'id' => 'pi_1',
+                'amount' => 100,
+                'currency' => 'usd',
+                'created' => 1785686400,
+                'status' => 'requires_action',
+                'next_action' => ['type' => $type, 'redirect_to_url' => ['url' => 'http://not.https/a']],
+            ],
+            operationId: new OperationId(value: 'op_vo'),
+            requestInfo: new ProviderRequestInfo(receivedAt: new \DateTimeImmutable('@1785686500')),
+        );
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function trailingNewlineActionTypeProvider(): iterable
+    {
+        yield 'sdk action' => ["use_stripe_sdk\n"];
+        yield 'redirect disguised as an sdk action' => ["redirect_to_url\n"];
+    }
+
+    /**
      * The provider request id is untrusted header data like any response
      * field: the VO refusal surfaces as the terminal MalformedResponseException
      * (adapter contract), not as a raw InvalidArgumentException.

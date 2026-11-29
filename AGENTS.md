@@ -79,7 +79,9 @@ make release-check
   unknown keys stripped). Text bounds equal the byte caps of the core value
   objects, so a parsed value never trips one; the mapper properties draw from
   the same schemas — keep both sides in one change. Schema patterns anchor with
-  `$`, so ids are re-checked with `\z` in `StripeResponseMapper::assertId()`.
+  `$`, so ids are re-checked with `\z` in `StripeResponseMapper::assertId()`,
+  the redirect URL and `next_action.type` in `StripeSchema::assertRedirectUrl()`
+  and `assertActionType()`.
 - Mappers wrap core value-object `InvalidArgumentException` into
   `MalformedResponseException`; the event-type extractor returns null, never
   throws. Anything else escaping a mapper is answered 503 and redelivered forever.

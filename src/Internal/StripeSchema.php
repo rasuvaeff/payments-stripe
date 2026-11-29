@@ -24,8 +24,9 @@ use Rasuvaeff\Schema\Unknown;
  * trips a value object and every generated payload maps.
  * Identifier patterns are re-checked with a `\z` anchor by the mappers, since
  * a schema pattern's `$` also matches before a trailing newline; the redirect
- * URL gets the same re-check through {@see self::assertRedirectUrl()}, because
- * a schema pattern cannot carry `\z` at all (see the method's docblock).
+ * URL and the next action type get the same re-check through
+ * {@see self::assertRedirectUrl()} and {@see self::assertActionType()}, because
+ * a schema pattern cannot carry `\z` at all.
  *
  * @internal
  */
@@ -34,6 +35,9 @@ final class StripeSchema
     private const string URL_SHAPE = '^https://[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*(/[A-Za-z0-9._~/?=&%:-]*)?';
     private const string URL_PATTERN = self::URL_SHAPE . '$';
     private const string URL_PATTERN_END_ANCHORED = self::URL_SHAPE . '\z';
+    private const string ACTION_TYPE_SHAPE = '^[a-z][a-z0-9_]*';
+    private const string ACTION_TYPE_PATTERN = self::ACTION_TYPE_SHAPE . '$';
+    private const string ACTION_TYPE_PATTERN_END_ANCHORED = self::ACTION_TYPE_SHAPE . '\z';
 
     public static function paymentIntent(): SchemaInterface
     {
@@ -63,7 +67,7 @@ final class StripeSchema
                 // Any other action, its details kept for UseSdk. A redirect
                 // that failed the branch above must not slip through here.
                 Schema::object([
-                    'type' => Schema::string()->regex('^[a-z][a-z0-9_]*$')->max(63),
+                    'type' => Schema::string()->regex(self::ACTION_TYPE_PATTERN)->max(63),
                 ], unknown: Unknown::Passthrough)->refine(
                     static fn(array $action): bool => $action['type'] !== 'redirect_to_url',
                     'A redirect_to_url action needs a valid redirect_to_url.url',
@@ -178,6 +182,18 @@ final class StripeSchema
         // `#` delimiters: the shape carries `/` and cannot carry `#`.
         if (preg_match('#' . self::URL_PATTERN_END_ANCHORED . '#', $url) !== 1) {
             throw new MalformedResponseException('Stripe redirect URL has invalid format');
+        }
+    }
+
+    /**
+     * The mapper's re-check of a `next_action.type`: without the `\z` anchor
+     * `redirect_to_url` plus a newline would pass the generic branch and skip
+     * the redirect URL check.
+     */
+    public static function assertActionType(string $type): void
+    {
+        if (preg_match('/' . self::ACTION_TYPE_PATTERN_END_ANCHORED . '/', $type) !== 1) {
+            throw new MalformedResponseException('Stripe next action type has invalid format');
         }
     }
 

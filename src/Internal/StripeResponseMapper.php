@@ -311,6 +311,7 @@ final readonly class StripeResponseMapper
     private function specificAction(array $nextAction): NextAction
     {
         $type = self::text(value: $nextAction['type'] ?? null);
+        StripeSchema::assertActionType(type: $type);
         $details = $nextAction[$type] ?? [];
 
         if ($type === 'redirect_to_url' && is_array($details)) {

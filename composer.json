@@ -26,7 +26,7 @@
         "psr/clock": "^1.0",
         "psr/http-client": "^1.0",
         "psr/http-message": "^2.0",
-        "rasuvaeff/payments": "^0.3",
+        "rasuvaeff/payments": "^0.4",
         "rasuvaeff/schema": "^1.1.2"
     },
     "require-dev": {
@@ -36,7 +36,7 @@
         "infection/infection": "^0.35",
         "maglnet/composer-require-checker": "^4.17",
         "nyholm/psr7": "^1.8",
-        "rasuvaeff/payments-testing": "^0.2",
+        "rasuvaeff/payments-testing": "^0.3",
         "rasuvaeff/property-testing-openapi": "^0.23",
         "rasuvaeff/property-testing-testo": "^1.4",
         "rasuvaeff/rector-named-literals": "^1.0.2",

@@ -16,7 +16,7 @@ without the Stripe SDK or framework dependencies.
 ## Requirements
 
 - PHP 8.3-8.5 with `ext-filter` (and `ext-mbstring`, required by `rasuvaeff/schema`)
-- `rasuvaeff/payments` `^0.3`
+- `rasuvaeff/payments` `^0.4`
 - `rasuvaeff/schema`, which parses Stripe responses and webhook bodies; it
   brings `rasuvaeff/property-testing-core` into the runtime dependencies.
 - PSR-17 request/stream factories, a `TransportInterface`, and a PSR-20 clock

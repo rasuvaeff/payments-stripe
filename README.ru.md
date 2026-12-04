@@ -16,7 +16,7 @@ Stripe SDK и зависимостей от фреймворка.
 ## Требования
 
 - PHP 8.3-8.5 с `ext-filter` (и `ext-mbstring`, его требует `rasuvaeff/schema`)
-- `rasuvaeff/payments` `^0.3`
+- `rasuvaeff/payments` `^0.4`
 - `rasuvaeff/schema` — разбирает ответы Stripe и тела вебхуков; он приносит
   `rasuvaeff/property-testing-core` в рантайм-зависимости.
 - PSR-17 фабрики запросов/потоков, `TransportInterface` и часы PSR-20

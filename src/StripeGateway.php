@@ -115,6 +115,14 @@ final readonly class StripeGateway implements
             $data['confirm'] = 'false';
         }
 
+        // Stripe takes return_url only on a call that confirms the intent and
+        // refuses it otherwise, so an unconfirmed create (the deferred flow, a
+        // manual-confirmation create) leaves it out: the browser passes it to
+        // Stripe.js, or confirmPayment() sends it.
+        if ($request->returnUrl !== null && $data['confirm'] === 'true') {
+            $data['return_url'] = $request->returnUrl;
+        }
+
         $customer = $request->customer;
 
         if ($customer instanceof CustomerReference && $customer->providerId !== null) {
@@ -197,6 +205,7 @@ final readonly class StripeGateway implements
         [$payload, $requestInfo] = $this->send(
             method: 'POST',
             path: '/v1/payment_intents/' . $request->payment->id . '/confirm',
+            data: $request->returnUrl !== null ? ['return_url' => $request->returnUrl] : [],
             idempotencyKey: $request->idempotencyKey,
         );
 

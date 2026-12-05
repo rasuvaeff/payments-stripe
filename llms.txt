@@ -4,7 +4,7 @@
 
 `composer require rasuvaeff/payments-stripe`
 
-Requires PHP 8.3-8.5, `ext-filter`, `rasuvaeff/payments` ^0.4,
+Requires PHP 8.3-8.5, `ext-filter`, `rasuvaeff/payments` ^0.5,
 `rasuvaeff/schema` (parses responses; brings `property-testing-core` at
 runtime), PSR-18/PSR-17 (only via factories), and a PSR-20 clock.
 
@@ -30,6 +30,17 @@ runtime), PSR-18/PSR-17 (only via factories), and a PSR-20 clock.
 - `ConfirmationMethod::Manual` + `pm_`: confirm with `confirmPayment()` (no
   `ConfirmOnClient`). `Manual` without a payment method throws before any
   request.
+- `returnUrl` (`CreatePaymentRequest`, `PaymentOperationRequest`) is sent as
+  `return_url` only on a confirming call: a create with a `pm_` method and
+  `Automatic` confirmation, and `confirmPayment()`. The deferred flow, a
+  `Manual` create and `cancelPayment()` leave it out; `cancelUrl` is ignored.
+  Pass it whenever a server-side confirmation can meet 3-D Secure: without it
+  the answer is `UseSdk`, and no client secret is exposed to finish that in
+  the browser. On return, call `retrievePayment()`.
+- Not covered: saved methods/off-session/SetupIntents, Customers management,
+  Checkout Sessions, subscriptions, disputes, Connect, `payment_method_types`,
+  `receipt_email`, statement descriptors, fees and card details. Use
+  `stripe/stripe-php` beside the adapter for those.
 - An unreadable response or webhook object is `MalformedResponseException`
   naming the JSON path; the event-type extractor returns null for an unreadable
   body.

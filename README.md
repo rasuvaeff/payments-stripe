@@ -192,8 +192,9 @@ anything.
 
 Without a `returnUrl` Stripe has nowhere to send the customer back to. A
 confirmation that needs them is then answered with `UseSdk`, and this package
-does not hand out the client secret Stripe.js would need to finish it — a
-manual-confirmation intent never exposes one. So pass `returnUrl` whenever a
+does not hand out the client secret Stripe.js would need to finish it: the
+adapter exposes the secret only through `ConfirmOnClient`, never beside
+`UseSdk` and never for a manual-confirmation intent. So pass `returnUrl` whenever a
 server-side confirmation can meet 3-D Secure, or use the deferred flow, where
 the browser confirms.
 

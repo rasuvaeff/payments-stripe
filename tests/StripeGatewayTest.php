@@ -186,6 +186,103 @@ final class StripeGatewayTest
         Assert::same((string) $confirm->getBody(), '');
     }
 
+    /**
+     * A server-side confirmation that needs the customer (3-D Secure) has to
+     * tell Stripe where to send them back (#10).
+     */
+    public function sendsTheReturnUrlWhenTheCreateConfirms(): void
+    {
+        $transport = $this->transport('payment-intent-succeeded');
+        $gateway = $this->gateway(transport: $transport);
+        $gateway->createPayment(request: new CreatePaymentRequest(
+            operationId: new OperationId(value: 'op_return'),
+            amount: new Money(minorUnits: 2599, currency: 'USD'),
+            paymentMethod: new PaymentMethodReference(id: 'pm_fixture'),
+            returnUrl: 'https://shop.test/orders/42/return?step=3ds',
+            cancelUrl: 'https://shop.test/orders/42/cancel',
+        ));
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+        parse_str((string) $sent->last()->getBody(), $form);
+
+        Assert::same($form, [
+            'amount' => '2599',
+            'currency' => 'usd',
+            'capture_method' => 'automatic',
+            'confirmation_method' => 'automatic',
+            'payment_method' => 'pm_fixture',
+            'confirm' => 'true',
+            'return_url' => 'https://shop.test/orders/42/return?step=3ds',
+        ]);
+    }
+
+    /**
+     * Stripe refuses `return_url` on a create that does not confirm, so both
+     * unconfirmed creates leave it out instead of failing a request that
+     * carries one for the sake of other adapters.
+     */
+    #[DataProvider('unconfirmedCreateProvider')]
+    public function leavesTheReturnUrlOutOfAnUnconfirmedCreate(string $fixture, ?PaymentMethodReference $paymentMethod, ConfirmationMethod $confirmationMethod): void
+    {
+        $transport = $this->transport($fixture);
+        $gateway = $this->gateway(transport: $transport);
+        $gateway->createPayment(request: new CreatePaymentRequest(
+            operationId: new OperationId(value: 'op_return'),
+            amount: new Money(minorUnits: 2599, currency: 'USD'),
+            paymentMethod: $paymentMethod,
+            confirmationMethod: $confirmationMethod,
+            returnUrl: 'https://shop.test/orders/42/return',
+        ));
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+        parse_str((string) $sent->last()->getBody(), $form);
+
+        Assert::same($form['confirm'] ?? null, 'false');
+        Assert::false(\array_key_exists('return_url', $form));
+    }
+
+    /** @return iterable<string, array{string, PaymentMethodReference|null, ConfirmationMethod}> */
+    public static function unconfirmedCreateProvider(): iterable
+    {
+        yield 'deferred' => ['payment-intent-deferred', null, ConfirmationMethod::Automatic];
+        yield 'manual confirmation' => ['payment-intent-requires-confirmation-manual', new PaymentMethodReference(id: 'pm_fixture'), ConfirmationMethod::Manual];
+    }
+
+    public function sendsTheReturnUrlWithAConfirmation(): void
+    {
+        $transport = $this->transport('payment-intent-succeeded');
+        $gateway = $this->gateway(transport: $transport);
+        $gateway->confirmPayment(new PaymentOperationRequest(
+            operationId: new OperationId(value: 'op_confirm'),
+            payment: $this->paymentReference(),
+            returnUrl: 'https://shop.test/orders/42/return',
+        ));
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+        parse_str((string) $sent->last()->getBody(), $form);
+
+        Assert::same($form, ['return_url' => 'https://shop.test/orders/42/return']);
+    }
+
+    /**
+     * The operation request serves a cancellation too, and Stripe's cancel
+     * endpoint has no `return_url`.
+     */
+    public function keepsTheReturnUrlOutOfACancellation(): void
+    {
+        $transport = $this->transport('payment-intent-succeeded');
+        $gateway = $this->gateway(transport: $transport);
+        $gateway->cancelPayment(new PaymentOperationRequest(
+            operationId: new OperationId(value: 'op_cancel'),
+            payment: $this->paymentReference(),
+            returnUrl: 'https://shop.test/orders/42/return',
+        ));
+        $sent = Arg::captor(RequestInterface::class);
+        verify(fn() => $transport->send($sent->capture()), times: 1);
+
+        Assert::same((string) $sent->last()->getBody(), '');
+    }
+
     public function exposesTheClientSecretWhenClientConfirmationRemains(): void
     {
         $transport = $this->transport('payment-intent-requires-confirmation');

@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.3.0 — 2026-12-05
+
+- **Added:** the gateway sends Stripe's `return_url` (#10). `CreatePaymentRequest::$returnUrl` goes out on a create that confirms the intent (a `pm_` method with `Automatic` confirmation), and `PaymentOperationRequest::$returnUrl` on `confirmPayment()`. The adapter never sent one, so a server-side confirmation that needed the customer — 3-D Secure — had nowhere to send them back to and was answered with a `UseSdk` action the application could not complete: no client secret is exposed for it. Stripe refuses `return_url` on a create that does not confirm, so the deferred flow and a `Manual` create leave it out, as does `cancelPayment()`; `cancelUrl` has no Stripe counterpart and is ignored. Not yet run against live Stripe: the unit tests pin the request body only.
+- **Dependencies:** `rasuvaeff/payments` ^0.4 → ^0.5 (the optional return and cancel URLs on the requests) and `rasuvaeff/payments-testing` ^0.3 → ^0.4 in development.
+- **Docs:** the README section on the one-step flow said card payments need no `return_url`; that claim was never checked against Stripe and is replaced by a "Return URL for server-side confirmation" section. A new "What this adapter does not cover" section lists what is outside the adapter (saved methods and off-session charges, Customers, Checkout Sessions, subscriptions, disputes, Connect, per-payment method options, fees and card details), says that `stripe/stripe-php` can be used beside it, and that only the sandbox suite talks to Stripe.
+
 ## 0.2.0 — 2026-12-04
 
 - **Dependencies:** `rasuvaeff/payments` ^0.3 → ^0.4 (and `rasuvaeff/payments-testing` ^0.2 → ^0.3 in development). payments 0.4.0 answers a webhook event another attempt is still processing with 503 instead of a replay 204 (rasuvaeff/payments#22); an application's `WebhookEventStoreInterface` must now return `WebhookClaimState::Completed` or `WebhookClaimState::InFlight` from `claim()` instead of `null`. No adapter code changes.

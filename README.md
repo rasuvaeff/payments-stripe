@@ -16,7 +16,7 @@ without the Stripe SDK or framework dependencies.
 ## Requirements
 
 - PHP 8.3-8.5 with `ext-filter` (and `ext-mbstring`, required by `rasuvaeff/schema`)
-- `rasuvaeff/payments` `^0.4`
+- `rasuvaeff/payments` `^0.5`
 - `rasuvaeff/schema`, which parses Stripe responses and webhook bodies; it
   brings `rasuvaeff/property-testing-core` into the runtime dependencies.
 - PSR-17 request/stream factories, a `TransportInterface`, and a PSR-20 clock
@@ -166,10 +166,43 @@ $confirmed = $gateway->confirmPayment(new PaymentOperationRequest(
 `InvalidArgumentException` before any request: Stripe.js could not confirm it
 and there is no method to confirm on the server.
 
-The one-step flow (a `pm_` method, `Automatic`) confirms on create and sends no
-`return_url`. With automatic payment methods enabled on the account, Stripe may
-ask for a `return_url` when the method can redirect; card payments do not.
-Pass redirect-capable methods through the deferred flow instead.
+### Return URL for server-side confirmation
+
+A confirmation made on the server — the one-step flow (a `pm_` method,
+`Automatic`, confirmed on create) or `confirmPayment()` — may need the customer:
+3-D Secure, or a method that redirects. Pass `returnUrl` on the request and the
+gateway sends it as Stripe's `return_url`:
+
+```php
+$attempt = $gateway->createPayment(request: new CreatePaymentRequest(
+    operationId: new OperationId(value: 'checkout-2026-0001'),
+    amount: new Money(minorUnits: 2599, currency: 'USD'),
+    paymentMethod: new PaymentMethodReference(id: 'pm_123'),
+    returnUrl: 'https://shop.example/orders/2026-0001/return',
+));
+
+if ($attempt->nextAction instanceof RedirectToUrl) {
+    // send the customer to $attempt->nextAction->url
+}
+```
+
+When the customer comes back, read the payment with `retrievePayment()` and act
+on its state; the query string Stripe appends to the return URL is not proof of
+anything.
+
+Without a `returnUrl` Stripe has nowhere to send the customer back to. A
+confirmation that needs them is then answered with `UseSdk`, and this package
+does not hand out the client secret Stripe.js would need to finish it: the
+adapter exposes the secret only through `ConfirmOnClient`, never beside
+`UseSdk` and never for a manual-confirmation intent. So pass `returnUrl` whenever a
+server-side confirmation can meet 3-D Secure, or use the deferred flow, where
+the browser confirms.
+
+`return_url` is sent only on a call that confirms the intent: Stripe refuses it
+on an unconfirmed create. The deferred flow and a `Manual` create therefore
+leave `returnUrl` out (the browser passes its own to Stripe.js, and
+`confirmPayment()` sends the one on its request). `cancelUrl` has no Stripe
+counterpart and is ignored.
 
 ### Idempotency, timeouts and retries
 
@@ -266,6 +299,31 @@ any event carrying `account`, reporting it as an unsupported event (HTTP 204,
 never retried). Mapping it would attach a connected account's payment to this
 merchant's order. If you enable Connect, you need account-aware routing this
 package does not provide.
+
+### What this adapter does not cover
+
+The adapter maps the provider-neutral contract: one-off PaymentIntents, capture,
+cancel, refunds and their webhooks. The rest of Stripe is outside it:
+
+| Not covered | Notes |
+|---|---|
+| Saved payment methods, off-session charges, SetupIntents | no `setup_future_usage`, `off_session` or mandate data is sent |
+| Customers | an existing `cus_…` id is passed through; creating or updating one is not |
+| Checkout Sessions, Payment Links, subscriptions, invoices | their events (`checkout.session.*`, `invoice.*`) are answered as unsupported |
+| Disputes and chargebacks | `charge.dispute.*` is not observed; follow them in the Dashboard or with the SDK |
+| Connect | see above |
+| `payment_method_types`, `payment_method_options`, `receipt_email`, `shipping`, statement descriptors | not sent; the available methods are the ones enabled in the Dashboard |
+| Changing an intent's amount, listing, search, `expand` | not available |
+| Fees and net amounts, card brand and last four digits, receipt URL | not read from the response |
+
+The official `stripe/stripe-php` SDK can be installed beside this package for
+any of these: keep the payment itself on the adapter and call the SDK for the
+objects around it.
+
+The unit tests run on recorded fixtures. The sandbox suite
+(`composer test:integration`, see Development) is the only part that talks to
+Stripe, and it needs your test-mode key: run it, and one 3-D Secure test card
+through your own checkout, before going live.
 
 ### Webhooks
 

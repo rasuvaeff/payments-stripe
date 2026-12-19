@@ -15,15 +15,14 @@ Stripe SDK и зависимостей от фреймворка.
 
 ## Требования
 
-- PHP 8.3-8.5 с `ext-filter` (и `ext-mbstring`, его требует `rasuvaeff/schema`)
+- PHP 8.3-8.6 с `ext-filter` (и `ext-mbstring`, его требует `rasuvaeff/schema`)
 - `rasuvaeff/payments` `^0.5`
 - `rasuvaeff/schema` — разбирает ответы Stripe и тела вебхуков; он приносит
   `rasuvaeff/property-testing-core` в рантайм-зависимости.
 - PSR-17 фабрики запросов/потоков, `TransportInterface` и часы PSR-20
 
-**PHP 8.6 пока нет.** `rasuvaeff/schema` поддерживает PHP 8.3-8.5; адаптер
-добавит 8.6, когда его поддержат зависимости, а адаптер PayPal уже на нём
-работает.
+PHP 8.6 поддерживается начиная с `rasuvaeff/schema` 1.2.0; адаптер PayPal
+тоже на нём работает.
 
 По умолчанию адаптер фиксирует Stripe API `2026-07-29.dahlia`.
 `StripeGatewayConfig` принимает другой `apiVersion` только из той же серии

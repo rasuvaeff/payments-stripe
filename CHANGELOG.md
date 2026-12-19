@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- Enh #15: Add PHP 8.6 support.
+
 ## 0.3.0 — 2026-12-05
 
 - **Added:** the gateway sends Stripe's `return_url` (#10). `CreatePaymentRequest::$returnUrl` goes out on a create that confirms the intent (a `pm_` method with `Automatic` confirmation), and `PaymentOperationRequest::$returnUrl` on `confirmPayment()`. The adapter never sent one, so a server-side confirmation that needed the customer — 3-D Secure — had nowhere to send them back to and was answered with a `UseSdk` action the application could not complete: no client secret is exposed for it. Stripe refuses `return_url` on a create that does not confirm, so the deferred flow and a `Manual` create leave it out, as does `cancelPayment()`; `cancelUrl` has no Stripe counterpart and is ignored. Not yet run against live Stripe: the unit tests pin the request body only.

@@ -15,14 +15,14 @@ without the Stripe SDK or framework dependencies.
 
 ## Requirements
 
-- PHP 8.3-8.5 with `ext-filter` (and `ext-mbstring`, required by `rasuvaeff/schema`)
+- PHP 8.3-8.6 with `ext-filter` (and `ext-mbstring`, required by `rasuvaeff/schema`)
 - `rasuvaeff/payments` `^0.5`
 - `rasuvaeff/schema`, which parses Stripe responses and webhook bodies; it
   brings `rasuvaeff/property-testing-core` into the runtime dependencies.
 - PSR-17 request/stream factories, a `TransportInterface`, and a PSR-20 clock
 
-**No PHP 8.6 yet.** `rasuvaeff/schema` supports PHP 8.3-8.5; this adapter
-adds 8.6 once its dependencies do, while the PayPal adapter already runs on it.
+PHP 8.6 is supported since `rasuvaeff/schema` 1.2.0; the PayPal adapter runs
+on it as well.
 
 The adapter pins Stripe API version `2026-07-29.dahlia` by default.
 `StripeGatewayConfig` accepts another `apiVersion` only of the same `dahlia`

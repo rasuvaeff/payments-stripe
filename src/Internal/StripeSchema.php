@@ -39,6 +39,7 @@ final class StripeSchema
     private const string ACTION_TYPE_PATTERN = self::ACTION_TYPE_SHAPE . '$';
     private const string ACTION_TYPE_PATTERN_END_ANCHORED = self::ACTION_TYPE_SHAPE . '\z';
 
+    /** @return SchemaInterface<*> */
     public static function paymentIntent(): SchemaInterface
     {
         return Schema::object([
@@ -76,6 +77,7 @@ final class StripeSchema
         ], unknown: Unknown::Strip);
     }
 
+    /** @return SchemaInterface<*> */
     public static function refund(): SchemaInterface
     {
         return Schema::object([
@@ -93,6 +95,7 @@ final class StripeSchema
      * An event envelope. `data.object` stays a raw map: the payment or refund
      * schema that applies depends on the event type, and the webhook mapper
      * reads only `id`, `status` and `payment_intent` from it.
+     * @return SchemaInterface<*>
      */
     public static function event(): SchemaInterface
     {
@@ -109,6 +112,7 @@ final class StripeSchema
 
     /**
      * The object of a `payment_intent.*` event.
+     * @return SchemaInterface<*>
      */
     public static function eventPaymentIntent(): SchemaInterface
     {
@@ -120,6 +124,7 @@ final class StripeSchema
 
     /**
      * The object of a `refund.*` event.
+     * @return SchemaInterface<*>
      */
     public static function eventRefund(): SchemaInterface
     {
@@ -136,6 +141,7 @@ final class StripeSchema
      * core decoder as `stdClass`; the schema reads arrays.
      *
      * @return array<string, mixed>
+     * @param SchemaInterface<*> $schema
      */
     public static function parse(SchemaInterface $schema, mixed $payload, string $what): array
     {
@@ -197,16 +203,19 @@ final class StripeSchema
         }
     }
 
+    /** @return SchemaInterface<string> */
     private static function id(string $prefix): SchemaInterface
     {
         return Schema::string()->regex('^' . $prefix . '[A-Za-z0-9]+$')->max(255);
     }
 
+    /** @return SchemaInterface<string> */
     private static function currency(): SchemaInterface
     {
         return Schema::string()->regex('^[A-Za-z]{3}$');
     }
 
+    /** @return SchemaInterface<string> */
     private static function status(): SchemaInterface
     {
         return self::bytes(maximum: 255, minimum: 1);
@@ -214,6 +223,7 @@ final class StripeSchema
 
     /**
      * @param positive-int $maximum
+     * @return ObjectProperty<string|null>
      */
     private static function optionalText(int $maximum): ObjectProperty
     {
@@ -223,6 +233,7 @@ final class StripeSchema
     /**
      * @param positive-int $maximum
      * @param int<0, max> $minimum
+     * @return SchemaInterface<string>
      */
     private static function bytes(int $maximum, int $minimum = 0): SchemaInterface
     {
@@ -235,6 +246,7 @@ final class StripeSchema
     /**
      * A refund names its PaymentIntent by id, by an expanded object, or not
      * at all (a refund of a bare charge).
+     * @return ObjectProperty<*>
      */
     private static function paymentIntentLink(): ObjectProperty
     {
